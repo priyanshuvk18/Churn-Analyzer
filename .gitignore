@@ -20,10 +20,12 @@ __pycache__/
 *.pyd
 
 # generated runtime artifacts
+.local/
 uploads/*
 server/ml/models/*.pkl
 *.sqlite
 *.db
+*.sqbpro
 *.sqlite3
 
 # TypeScript / build metadata
