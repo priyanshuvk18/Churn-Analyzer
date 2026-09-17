@@ -1,0 +1,30 @@
+node_modules/
+dist/
+coverage/
+.vite/
+.turbo/
+
+# local environment files
+.env
+.env.*
+!.env.example
+
+# editor / OS noise
+.DS_Store
+Thumbs.db
+
+# Python cache and bytecode
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# generated runtime artifacts
+uploads/*
+server/ml/models/*.pkl
+*.sqlite
+*.db
+*.sqlite3
+
+# TypeScript / build metadata
+*.tsbuildinfo

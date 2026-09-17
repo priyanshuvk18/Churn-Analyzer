@@ -1,0 +1,69 @@
+# Dockerignore file for optimized Docker builds
+# Similar to .gitignore but for Docker
+
+# Dependencies
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Build outputs
+dist/
+.vite/
+.cache/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Testing
+coverage/
+.nyc_output/
+*.test.js
+*.spec.js
+
+# Logs
+logs/
+*.log
+
+# Git
+.git/
+.gitignore
+.gitattributes
+
+# CI/CD
+.github/
+.gitlab-ci.yml
+.travis.yml
+
+# Documentation
+README.md
+CONTRIBUTING.md
+LICENSE
+docs/
+
+# Development tools
+.eslintrc*
+.prettierrc*
+tsconfig.json
+jest.config.js
+
+# Uploads (will be managed via volumes)
+uploads/
+temp/
+
+# Database
+*.sqlite
+*.db
+
+# OS
+Thumbs.db
