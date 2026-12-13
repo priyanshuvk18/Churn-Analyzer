@@ -1,43 +1,31 @@
 # Project Setup Instructions
 
-It appears your system is missing the necessary database software to run this project. You have two options to proceed:
+The application requires a MySQL database. You can run one locally or use a managed MySQL service.
 
 ## Option 1: Install Docker (Recommended)
 
-This is the easiest way because the project is already configured to run with Docker.
+Install Docker Desktop for Windows, then start a MySQL 8+ database container or use your provider's MySQL service. Configure the application with a `DATABASE_URL` pointing to that database.
 
 1.  **Download & Install Docker Desktop** for Windows: [https://www.docker.com/products/docker-desktop/](https://www.docker.com/products/docker-desktop/)
 2.  **Start Docker Desktop** and wait for the engine to start.
 3.  Open a terminal in the project directory and run:
     ```powershell
-    docker-compose up -d
+    docker run --name churn-mysql -e MYSQL_ROOT_PASSWORD=change-this-local-password -e MYSQL_DATABASE=churn_analyzer -p 3306:3306 -d mysql:8
     ```
-    This will automatically start the application services with the correct settings.
+    This starts only MySQL. For a locally running app, set `DATABASE_URL=mysql://root:change-this-local-password@localhost:3306/churn_analyzer` in `.env`, then start the app with `npm run dev`. Do not use the example password in production.
 
-## Option 2: Manual Installation
+## Option 2: Install MySQL manually
 
-If you cannot use Docker, you must install the databases manually.
-
-### 1. SQLite Setup
-1.  **Create the data directory** if it does not already exist.
-2.  **Configure `.env`**:
-    Set the SQLite database path used by the server.
+1. Install MySQL 8+ and create the application database:
+    ```bash
+    mysql -u root -p -e "CREATE DATABASE churn_analyzer;"
+    ```
+2. Set the MySQL connection URL in `.env`:
     ```properties
-    SQLITE_DB_PATH=./data/churn.db
+    DATABASE_URL=mysql://your_username:your_password@localhost:3306/churn_analyzer
     ```
 
-### 2. MongoDB Setup
-1.  **Install MongoDB Community Server**: [https://www.mongodb.com/try/download/community](https://www.mongodb.com/try/download/community)
-2.  **Start the MongoDB Service**.
-3.  **Configure `.env`**:
-    Update `MONGODB_URI` if your settings differ from the default.
-    ```properties
-    MONGODB_URI=mongodb://localhost:27017/churn_analyzer
-    ```
+The application creates its tables at startup. Keep your database URL private.
+URL-encode special characters in the username or password when placing them in `DATABASE_URL`.
 
-## Connecting to the Database
-Once your database file is available, the application will connect automatically using the path in your `.env` file.
-
-To inspect the data, you can use:
-*   **VS Code Extensions**: "Database Client" or "MongoDB for VS Code"
-*   **External Tools**: DBeaver or MongoDB Compass.
+To inspect the data, use a MySQL client such as MySQL Workbench, DBeaver, or the `mysql` command-line client.

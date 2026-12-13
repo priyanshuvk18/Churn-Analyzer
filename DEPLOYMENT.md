@@ -22,7 +22,7 @@ Complete guide for deploying the Churn Analyzer application to various cloud pla
 ### Required Software
 - Docker 20.10+ and Docker Compose 2.0+
 - Node.js 20+ (for local development)
-- SQLite database file (if not using Docker)
+- MySQL 8+ database (local or managed service)
 
 ### Required Accounts
 - OpenAI API account (for AI features)
@@ -50,8 +50,8 @@ nano .env  # or use your preferred editor
 ### 2. Set Required Environment Variables
 
 ```bash
-# Minimum required in .env:
-SQLITE_DB_PATH=./data/churn.db
+# Minimum required in .env (create the database in MySQL first):
+DATABASE_URL=mysql://USER:PASSWORD@HOST:3306/churn_analyzer
 OPENAI_API_KEY=sk-your-openai-api-key-here
 SESSION_SECRET=your-super-secret-32-character-minimum-key
 ```
@@ -94,8 +94,8 @@ docker-compose down -v
 ### Critical Variables
 
 ```bash
-# Database (REQUIRED)
-SQLITE_DB_PATH=./data/churn.db
+# Database (REQUIRED; create the database in MySQL first)
+DATABASE_URL=mysql://USER:PASSWORD@HOST:3306/churn_analyzer
 
 # OpenAI API (REQUIRED for AI features)
 OPENAI_API_KEY=sk-your-api-key
@@ -164,15 +164,12 @@ docker push yourusername/churn-analyzer:latest
 # Create network
 docker network create churn-network
 
-# Prepare SQLite database file
-mkdir -p data
-
 # Run Application
 docker run -d \
   --name churn-app \
   --network churn-network \
   -p 5000:5000 \
-  -e SQLITE_DB_PATH=./data/churn.db \
+  -e DATABASE_URL=mysql://USER:PASSWORD@HOST:3306/churn_analyzer \
   -e OPENAI_API_KEY=your-api-key \
   -e SESSION_SECRET=your-secret \
   -e NODE_ENV=production \
@@ -197,7 +194,7 @@ eb create churn-analyzer-prod
 
 # Set environment variables
 eb setenv \
-  SQLITE_DB_PATH=./data/churn.db \
+  DATABASE_URL=mysql://USER:PASSWORD@HOST:3306/churn_analyzer \
   OPENAI_API_KEY=sk-... \
   SESSION_SECRET=...
 
@@ -227,7 +224,7 @@ docker push <account-id>.dkr.ecr.us-east-1.amazonaws.com/churn-analyzer:latest
 
 3. **Create Task Definition** (use AWS Console or CLI)
 4. **Create Service** with Load Balancer
-5. **Use a persistent volume or managed file store** for production database files
+5. **Configure a managed MySQL database** and set its connection URL as `DATABASE_URL`
 
 ### Azure (Container Instances)
 
@@ -252,11 +249,13 @@ az container create \
   --dns-name-label churn-analyzer \
   --ports 5000 \
   --environment-variables \
-    SQLITE_DB_PATH='./data/churn.db' \
+    DATABASE_URL='mysql://USER:PASSWORD@HOST:3306/churn_analyzer' \
     OPENAI_API_KEY='sk-...' \
     SESSION_SECRET='...' \
     NODE_ENV=production
 ```
+
+    URL-encode special characters in the database username and password. For containers, `HOST` must be reachable from the application container; `localhost` refers to the container itself.
 
 ### Google Cloud (Cloud Run)
 
@@ -273,7 +272,7 @@ gcloud run deploy churn-analyzer \
   --platform managed \
   --region us-central1 \
   --allow-unauthenticated \
-  --set-env-vars SQLITE_DB_PATH=./data/churn.db,OPENAI_API_KEY=sk-...,SESSION_SECRET=...
+  --set-env-vars DATABASE_URL=mysql://USER:PASSWORD@HOST:3306/churn_analyzer,OPENAI_API_KEY=sk-...,SESSION_SECRET=...
 ```
 
 ### DigitalOcean (App Platform)
@@ -282,7 +281,7 @@ gcloud run deploy churn-analyzer \
 2. **Create new App** in DigitalOcean
 3. **Connect GitHub repository**
 4. **Configure**: Dockerfile deployment
-5. **Add persistent storage** for the SQLite database file
+5. **Configure a managed MySQL database** and set its connection URL as `DATABASE_URL`
 6. **Set environment variables**
 7. **Deploy**
 
@@ -398,14 +397,14 @@ aws logs tail /ecs/churn-analyzer --follow
 ### Database Maintenance
 
 ```bash
-# Backup database
-cp data/churn.db backup/churn.db
+# Back up database
+mysqldump -h HOST -P 3306 -u USER -p churn_analyzer > backup.sql
 
 # Restore database
-cp backup/churn.db data/churn.db
+mysql -h HOST -P 3306 -u USER -p churn_analyzer < backup.sql
 
 # Connect to database
-sqlite3 data/churn.db
+mysql -h HOST -P 3306 -u USER -p churn_analyzer
 ```
 
 ### Update Application
@@ -436,17 +435,17 @@ docker-compose logs app
 # 3. Port already in use
 
 # Verify DATABASE_URL format
-file:./data/churn.db
+mysql://USER:PASSWORD@HOST:3306/churn_analyzer
 ```
 
 ### Database Connection Errors
 
 ```bash
 # Test database connection
-sqlite3 data/churn.db "SELECT 1;"
+mysql -h HOST -P 3306 -u USER -p -e "SELECT 1;"
 
-# Check if database exists
-sqlite3 data/churn.db ".tables"
+# Check if application tables were created
+mysql -h HOST -P 3306 -u USER -p churn_analyzer -e "SHOW TABLES;"
 
 # Recreate database
 docker-compose down -v

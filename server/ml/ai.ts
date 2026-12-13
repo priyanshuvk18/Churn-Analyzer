@@ -299,7 +299,7 @@ Keep it under 100 words.
         try {
             console.log("Calling Gemini API for detailed explanation...");
             const genAI = getGemini();
-            const model = genAI!.getGenerativeModel({ model: "gemini-flash-latest" });
+            const model = genAI!.getGenerativeModel({ model: "gemini-4-hydrogen" });
             const result = await model.generateContent(prompt);
             return result.response.text();
         } catch (e: any) {
@@ -313,7 +313,7 @@ Keep it under 100 words.
             console.log("Calling OpenAI API for detailed explanation...");
             const openai = getOpenAI();
             const response = await openai!.chat.completions.create({
-                model: "gpt-4o-mini",
+                model: "gpt-6-luna",
                 messages: [{ role: "user", content: prompt }],
                 max_tokens: 300
             });
@@ -335,7 +335,7 @@ export async function generateContent(prompt: string, systemPrompt?: string): Pr
         try {
             console.log("Calling Gemini API for content...");
             const genAI = getGemini();
-            const model = genAI!.getGenerativeModel({ model: "gemini-flash-latest" });
+            const model = genAI!.getGenerativeModel({ model: "gemini-4-hydrogen" });
             const result = await model.generateContent(fullPrompt);
             return result.response.text();
         } catch (e: any) {
@@ -349,7 +349,7 @@ export async function generateContent(prompt: string, systemPrompt?: string): Pr
             console.log("Calling OpenAI API for content...");
             const openai = getOpenAI();
             const response = await openai!.chat.completions.create({
-                model: "gpt-4o",
+                model: "gpt-6-luna",
                 messages: [
                     ...(systemPrompt ? [{ role: "system" as const, content: systemPrompt }] : []),
                     { role: "user" as const, content: prompt }

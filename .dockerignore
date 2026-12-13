@@ -62,7 +62,6 @@ uploads/
 temp/
 
 # Database
-*.sqlite
 *.db
 
 # OS

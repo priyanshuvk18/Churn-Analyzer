@@ -6,7 +6,7 @@ A full-stack customer churn prediction and retention analytics platform. Upload 
 
 - **Frontend:** React 19, TypeScript, Tailwind CSS, Radix UI, Recharts, Framer Motion
 - **Backend:** Express 5, TypeScript, Vite
-- **Databases:** SQLite (via `sqlite3` npm package with raw SQL), MongoDB (via Mongoose, optional)
+- **Database:** MySQL 8+ (via `mysql2` with raw SQL)
 - **ML/AI:** Python (scikit-learn, xgboost), OpenAI API, Google GenAI
 - **Auth:** Passport.js with session-based authentication
 - **Deployment:** Docker
@@ -28,7 +28,8 @@ A full-stack customer churn prediction and retention analytics platform. Upload 
 
 - Node.js 20+
 - Python 3.10+ with pip (for ML training scripts)
-- Docker (recommended), **or** SQLite available at runtime (no separate install needed)
+- MySQL 8+ database (local or managed service)
+- Docker (optional)
 
 ## Getting Started
 
@@ -48,11 +49,12 @@ cp .env.example .env
 Edit `.env` and set at minimum:
 
 ```properties
+DATABASE_URL=mysql://USER:PASSWORD@HOST:3306/churn_analyzer
 OPENAI_API_KEY=sk-your-api-key
 SESSION_SECRET=your-super-secret-32-char-minimum-key
 ```
 
-> `SQLITE_DB_PATH` defaults to `./data/churn.db` and is created automatically at startup.
+Create the `churn_analyzer` database in MySQL before starting the app. The app creates its tables automatically at startup.
 
 ### 3. Install dependencies
 
@@ -105,11 +107,10 @@ Churn-Analyzer/
     routes.ts       # API route definitions
     storage.ts      # Database access layer
     auth.ts         # Authentication setup
-    db.ts           # SQLite database connection and schema
+    db.ts           # MySQL database connection and schema
   shared/           # Shared types, schemas, route definitions
     schema.ts       # Zod schemas and TypeScript interfaces
     models/         # Shared model definitions (auth types)
-  data/             # SQLite database files (auto-created at runtime)
   script/           # Build scripts
 ```
 
@@ -122,7 +123,7 @@ See [`.env.example`](.env.example) for the full list. Key variables:
 | `OPENAI_API_KEY` | No* | OpenAI API key for AI features (falls back to mock responses if absent) |
 | `GEMINI_API_KEY` | No* | Google Gemini API key (alternative to OpenAI) |
 | `SESSION_SECRET` | Yes | Secret for session encryption (32+ chars) |
-| `SQLITE_DB_PATH` | No | Path to SQLite database file (default: `./data/churn.db`) |
+| `DATABASE_URL` | Yes | MySQL connection URL, e.g. `mysql://USER:PASSWORD@HOST:3306/churn_analyzer` |
 | `PORT` | No | Server port (default: 5000) |
 | `AUTO_APPLY_CONFIDENCE_THRESHOLD` | No | Confidence threshold for auto-applying retention tactics |
 

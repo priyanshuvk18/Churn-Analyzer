@@ -685,7 +685,7 @@ export async function registerRoutes(
   app.get('/api/retention/success-rates', async (req, res) => {
     if (!req.isAuthenticated()) return res.status(401).send("Unauthorized");
     try {
-      // Since Mongoose/MongoDB is not connected in this SQLite-based project,
+      // Since Mongoose/MongoDB is not connected in this MySQL-based project,
       // we provide realistic sample retention analytics data.
       const sampleTactics = [
         {

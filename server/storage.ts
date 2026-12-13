@@ -41,7 +41,7 @@ class DatabaseStorage implements IStorage {
       `INSERT INTO users (username, password, email, firstName, lastName, profileImageUrl, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [user.username, user.password, user.email || null, user.firstName || null, user.lastName || null, user.profileImageUrl || null, now, now],
     );
-    const id = (result as any).lastID;
+    const id = (result as { insertId: number }).insertId;
     return { ...user, id, _id: id, createdAt: now, updatedAt: now };
   }
 
@@ -83,7 +83,7 @@ class DatabaseStorage implements IStorage {
         createdAt,
       ],
     );
-    const id = (result as any).lastID;
+    const id = (result as { insertId: number }).insertId;
     return { ...customer, id, _id: id, userId: Number(userId), createdAt };
   }
 
@@ -119,10 +119,10 @@ class DatabaseStorage implements IStorage {
     const now = new Date().toISOString();
     const features = model.features ? JSON.stringify(model.features) : null;
     const result = await runQuery(
-      `INSERT INTO models (userId, name, type, accuracy, precision, recall, f1Score, features, filePath, isActive, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO models (userId, name, type, accuracy, \`precision\`, recall, f1Score, features, filePath, isActive, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [Number(userId), model.name, model.type, model.accuracy ?? null, model.precision ?? null, model.recall ?? null, model.f1Score ?? null, features, model.filePath, model.isActive ? 1 : 0, now],
     );
-    const id = (result as any).lastID;
+    const id = (result as { insertId: number }).insertId;
     return { ...model, id, _id: id, userId: Number(userId), createdAt: now, features: model.features || [] };
   }
 

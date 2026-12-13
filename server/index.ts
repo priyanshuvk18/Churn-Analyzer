@@ -145,7 +145,7 @@ app.use((req, res, next) => {
 // Graceful shutdown: close DB connection and server on exit
 async function shutdown(signal: string) {
   log(`Received ${signal}, shutting down...`);
-  closeDB();
+  await closeDB();
   httpServer.close(() => {
     process.exit(0);
   });
