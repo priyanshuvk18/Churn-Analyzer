@@ -28,3 +28,13 @@ server/ml/models/*.pkl
 
 # TypeScript / build metadata
 *.tsbuildinfo
+
+# Python environment
+.venv/
+__pycache__/
+*.pyc
+
+# ML dataset files
+/server/ml/data/raw/*.csv
+/server/ml/data/processed/*.csv
+

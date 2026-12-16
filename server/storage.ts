@@ -48,7 +48,7 @@ class DatabaseStorage implements IStorage {
   async createCustomer(customer: any, userId: string | number): Promise<any> {
     const createdAt = new Date().toISOString();
     const result = await runQuery(
-      `INSERT INTO customers (userId, gender, seniorCitizen, partner, dependents, tenure, phoneService, multipleLines, internetService, onlineSecurity, onlineBackup, deviceProtection, techSupport, streamingTV, streamingMovies, contract, paperlessBilling, paymentMethod, monthlyCharges, totalCharges, churn, prediction, predictionProbability, riskLevel, segment, churnCost, alertLevel, age, income, usage, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO customers (userId, gender, seniorCitizen, partner, dependents, tenure, phoneService, multipleLines, internetService, onlineSecurity, onlineBackup, deviceProtection, techSupport, streamingTV, streamingMovies, contract, paperlessBilling, paymentMethod, monthlyCharges, totalCharges, churn, prediction, predictionProbability, riskLevel, segment, churnCost, alertLevel, age, income, \`usage\`, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         Number(userId),
         customer.gender || null,

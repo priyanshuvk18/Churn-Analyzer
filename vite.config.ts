@@ -19,6 +19,16 @@ export default defineConfig({
   build: {
     outDir: path.resolve(import.meta.dirname, "dist/public"),
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          "charts-vendor": ["recharts"],
+          "animation-vendor": ["framer-motion"],
+          "query-vendor": ["@tanstack/react-query"],
+          "validation-vendor": ["zod"],
+        },
+      },
+    },
   },
   server: {
     fs: {

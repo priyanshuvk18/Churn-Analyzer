@@ -22,10 +22,22 @@ export async function connectDB() {
     user: decodeURIComponent(parsedUrl.username),
     password: decodeURIComponent(parsedUrl.password),
     database: decodeURIComponent(parsedUrl.pathname.slice(1)),
+    
+    allowPublicKeyRetrieval:
+      process.env.NODE_ENV !== "production" &&
+      process.env.MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL === "true" &&
+      ["localhost", "127.0.0.1", "::1"].includes(parsedUrl.hostname),
     ssl: process.env.MYSQL_SSL_CA
       ? { ca: readFileSync(process.env.MYSQL_SSL_CA) }
       : undefined,
   };
+  console.log("[DB DEBUG]", {
+    host: poolOptions.host,
+    port: poolOptions.port,
+    nodeEnv: process.env.NODE_ENV,
+    allowPublicKeyRetrieval: poolOptions.allowPublicKeyRetrieval,
+    sslEnabled: Boolean(poolOptions.ssl),
+  });
   const pool = createPool(poolOptions);
   try {
     await pool.query("SELECT 1");
@@ -76,7 +88,7 @@ export async function connectDB() {
         alertLevel VARCHAR(255),
         age INT,
         income DOUBLE,
-        usage DOUBLE,
+        \`usage\` DOUBLE,
         createdAt VARCHAR(30) NOT NULL,
         CONSTRAINT fk_customers_user FOREIGN KEY (userId) REFERENCES users(id)
       ) ENGINE=InnoDB
