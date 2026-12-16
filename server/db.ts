@@ -1,3 +1,4 @@
+import { readFileSync } from "fs";
 import { createPool, type Pool } from "mysql2/promise";
 
 let dbInstance: Pool | null = null;
@@ -10,7 +11,22 @@ export async function connectDB() {
     throw new Error("DATABASE_URL must be set to a MySQL connection string.");
   }
 
-  const pool = createPool(databaseUrl);
+  const parsedUrl = new URL(databaseUrl);
+  if (parsedUrl.protocol !== "mysql:") {
+    throw new Error("DATABASE_URL must use the mysql:// protocol.");
+  }
+
+  const poolOptions = {
+    host: parsedUrl.hostname,
+    port: Number(parsedUrl.port || 3306),
+    user: decodeURIComponent(parsedUrl.username),
+    password: decodeURIComponent(parsedUrl.password),
+    database: decodeURIComponent(parsedUrl.pathname.slice(1)),
+    ssl: process.env.MYSQL_SSL_CA
+      ? { ca: readFileSync(process.env.MYSQL_SSL_CA) }
+      : undefined,
+  };
+  const pool = createPool(poolOptions);
   try {
     await pool.query("SELECT 1");
 
