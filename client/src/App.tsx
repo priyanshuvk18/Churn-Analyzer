@@ -1,20 +1,20 @@
 import { Switch, Route, useLocation } from "wouter";
-import { useEffect } from "react";
+import { useEffect, lazy, Suspense } from "react";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import NotFound from "@/pages/not-found";
 import { useAuth } from "@/hooks/use-auth";
 import { Loader2 } from "lucide-react";
 
-// Pages
-import Dashboard from "@/pages/Dashboard";
-import Predict from "@/pages/Predict";
-import Data from "@/pages/Data";
-import RetentionAnalytics from "@/pages/RetentionAnalytics";
-import Landing from "@/pages/Landing";
-import AuthPage from "@/pages/AuthPage";
+// Lazy-loaded pages
+const Dashboard = lazy(() => import("@/pages/Dashboard"));
+const Predict = lazy(() => import("@/pages/Predict"));
+const Data = lazy(() => import("@/pages/Data"));
+const RetentionAnalytics = lazy(() => import("@/pages/RetentionAnalytics"));
+const Landing = lazy(() => import("@/pages/Landing"));
+const AuthPage = lazy(() => import("@/pages/AuthPage"));
+const NotFound = lazy(() => import("@/pages/not-found"));
 
 function Router() {
   const { user, isLoading } = useAuth();
@@ -61,7 +61,15 @@ function App() {
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <Toaster />
-        <Router />
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center bg-background">
+              <Loader2 className="h-8 w-8 animate-spin text-primary" />
+            </div>
+          }
+        >
+          <Router />
+        </Suspense>
       </TooltipProvider>
     </QueryClientProvider>
   );
