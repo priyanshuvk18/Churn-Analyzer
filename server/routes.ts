@@ -1,3 +1,14 @@
+import {
+  predictCustomer,
+  predictCustomers,
+  toLegacyRiskLevel,
+  MLInferenceError,
+} from "./ml/pythonBridge";
+
+import {
+  buildPredictionInsights,
+} from "./ml/predictionInsights";
+
 import type { Express } from "express";
 import type { Server } from "http";
 import { storage } from "./storage";
@@ -7,6 +18,7 @@ import { z } from "zod";
 import multer from "multer";
 import { parse } from "csv-parse";
 import fs from "fs";
+import { createHash } from "node:crypto";
 import { setupAuth } from "./auth";
 import { spawn } from "child_process";
 import path from "path";
@@ -53,13 +65,16 @@ const upload = multer({
   }
 });
 
-// Helper function to get user ID
+// Resolve authenticated MySQL user ID without fallback.
 const getUserId = (req: any): number => {
-  const id = req.user?._id ? req.user._id.toString() : req.user?.id?.toString() || '0';
-  // For MongoDB ObjectIds, use a hash or fixed value; for numeric IDs, parse them
-  if (id === '0') return 1;
-  const parsed = parseInt(id);
-  return !isNaN(parsed) && parsed !== 0 ? parsed : 1; // Default to user ID 1
+  const raw = req.user?.id ?? req.user?._id;
+  const id = Number(raw);
+
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new Error("Invalid authenticated user ID");
+  }
+
+  return id;
 };
 
 // Specific Rate Limiters
@@ -125,7 +140,7 @@ export async function registerRoutes(
     const tenure = input.tenure || 0;
 
     // Churn Cost (Expected Revenue Loss over 12 months)
-    const churnCost = monthlyCharges * 12;
+    const churnCost = monthlyCharges * 12 * probability;
 
     // Segmentation
     let segment = "Regular";
@@ -144,80 +159,196 @@ export async function registerRoutes(
   };
 
   // --- CSV Upload ---
-  app.post(api.upload.csv.path, upload.single("file"), async (req: any, res) => {
-    if (!req.isAuthenticated()) return res.status(401).send("Unauthorized");
-    if (!req.file) {
-      return res.status(400).json({ message: "No file uploaded" });
-    }
+  app.post(
+    api.upload.csv.path,
+    (req, res, next) => {
+      if (!req.isAuthenticated()) {
+        return res.status(401).send("Unauthorized");
+      }
+      next();
+    },
+    upload.single("file"),
+    async (req: any, res) => {
 
-    try {
-      const results: any[] = [];
-      const stream = fs.createReadStream(req.file.path)
-        .pipe(parse({ columns: true, trim: true, skip_empty_lines: true }))
-        .on("data", (data) => results.push(data))
-        .on("error", (err) => {
-          console.error("CSV stream error:", err);
-          try { fs.unlinkSync(req.file!.path); } catch (_) {}
-          if (!res.headersSent) {
-            res.status(500).json({ message: "Error reading CSV file" });
-          }
-        })
-        .on("end", async () => {
-          let count = 0;
-          for (const row of results) {
-            try {
-              const normRow: any = {};
-              Object.keys(row).forEach(k => normRow[k.toLowerCase()] = row[k]);
-
-              const monthlyCharges = parseFloat(normRow.monthlycharges || "0");
-              const probability = (normRow.churn === "Yes" || normRow.churn === "1") ? 0.9 : 0.1;
-              const { churnCost, segment, alertLevel } = calculateAnalytics({
-                monthlyCharges,
-                tenure: parseInt(normRow.tenure || "0")
-              }, probability);
-
-              await storage.createCustomer({
-                gender: normRow.gender,
-                seniorCitizen: parseInt(normRow.seniorcitizen || "0"),
-                partner: normRow.partner,
-                dependents: normRow.dependents,
-                tenure: parseInt(normRow.tenure || "0"),
-                phoneService: normRow.phoneservice,
-                multipleLines: normRow.multiplelines,
-                internetService: normRow.internetservice,
-                onlineSecurity: normRow.onlinesecurity,
-                onlineBackup: normRow.onlinebackup,
-                deviceProtection: normRow.deviceprotection,
-                techSupport: normRow.techsupport,
-                streamingTV: normRow.streamingtv,
-                streamingMovies: normRow.streamingmovies,
-                contract: normRow.contract,
-                paperlessBilling: normRow.paperlessbilling,
-                paymentMethod: normRow.paymentmethod,
-                monthlyCharges,
-                totalCharges: parseFloat(normRow.totalcharges || "0"),
-                churn: (normRow.churn === "Yes" || normRow.churn === "1" || normRow.churn === "true"),
-                prediction: probability > 0.5,
-                predictionProbability: probability,
-                riskLevel: probability > 0.7 ? "High" : (probability > 0.4 ? "Medium" : "Low"),
-                churnCost,
-                segment,
-                alertLevel,
-                userId: getUserId(req) || 1
-              }, getUserId(req) || 1);
-              count++;
-            } catch (err) {
-              // Ignore single row errors
-            }
-          }
-
-          fs.unlinkSync(req.file!.path);
-          res.json({ message: "Upload processed", count });
+      if (!req.file) {
+        return res.status(400).json({
+          message: "No file uploaded"
         });
-    } catch (error) {
-      res.status(500).json({ message: "Error processing CSV" });
+      }
+
+      let count = 0;
+
+      try {
+        const userId = getUserId(req);
+
+        const fields = [
+          "gender", "seniorCitizen", "partner",
+          "dependents", "tenure", "phoneService",
+          "multipleLines", "internetService",
+          "onlineSecurity", "onlineBackup",
+          "deviceProtection", "techSupport",
+          "streamingTV", "streamingMovies",
+          "contract", "paperlessBilling",
+          "paymentMethod", "monthlyCharges",
+          "totalCharges"
+        ];
+
+        const numericFields = new Set([
+          "seniorCitizen", "tenure",
+          "monthlyCharges", "totalCharges"
+        ]);
+
+        const customers: Record<string, any>[] = [];
+        const errors: { row: number; message: string }[] = [];
+
+        const parser = fs.createReadStream(req.file.path)
+          .pipe(parse({
+            columns: true,
+            bom: true,
+            trim: true,
+            skip_empty_lines: true
+          }));
+
+        let rowNumber = 1;
+
+        for await (const row of parser) {
+          rowNumber++;
+
+          if (rowNumber > 10001) {
+            return res.status(400).json({
+              message: "Maximum 10000 CSV records allowed"
+            });
+          }
+
+          const normalized: Record<string, string> = {};
+
+          for (const [key, value] of Object.entries(row)) {
+            normalized[key.toLowerCase().replace(/[^a-z0-9]/g, "")] =
+              String(value).trim();
+          }
+
+          const customer: Record<string, any> = {};
+
+          try {
+            for (const field of fields) {
+              const value = normalized[field.toLowerCase()];
+
+              if (value === undefined || value === "") {
+                if (
+                  field === "totalCharges" &&
+                  normalized.tenure === "0"
+                ) {
+                  customer[field] = 0;
+                  continue;
+                }
+
+                throw new Error("Missing feature: " + field);
+              }
+
+              if (numericFields.has(field)) {
+                const number = Number(value);
+
+                if (!Number.isFinite(number) || number < 0) {
+                  throw new Error("Invalid number: " + field);
+                }
+
+                customer[field] = number;
+              } else {
+                customer[field] = value;
+              }
+            }
+
+            // Churn labels are deliberately excluded from inference.
+            customers.push(customer);
+
+          } catch (error) {
+            errors.push({
+              row: rowNumber,
+              message: error instanceof Error
+                ? error.message
+                : "Invalid row"
+            });
+          }
+        }
+
+        if (errors.length > 0 || customers.length === 0) {
+          return res.status(400).json({
+            message: "CSV validation failed",
+            errors: errors.slice(0, 50),
+            rejectedCount: errors.length
+          });
+        }
+
+        // Validate and predict every batch before database writes.
+        const predictions: Awaited<
+          ReturnType<typeof predictCustomers>
+        > = [];
+
+        for (let i = 0; i < customers.length; i += 250) {
+          const batch = customers.slice(i, i + 250);
+          predictions.push(...await predictCustomers(batch));
+        }
+
+        for (let i = 0; i < customers.length; i++) {
+          const customer = customers[i];
+          const result = predictions[i];
+
+          const analytics = calculateAnalytics(
+            customer,
+            result.churn_probability
+          );
+
+          await storage.createCustomer({
+            ...customer,
+            userId,
+            prediction: result.churn_prediction === 1,
+            predictionProbability: result.churn_probability,
+            riskLevel: toLegacyRiskLevel(result.risk_level),
+            churnCost: analytics.churnCost,
+            segment: analytics.segment,
+            alertLevel:
+              result.risk_level === "CRITICAL"
+                ? "Critical"
+                : result.risk_level === "LOW"
+                  ? "Normal"
+                  : "Warning"
+          }, userId);
+
+          count++;
+        }
+
+        return res.json({
+          message: "CSV processed using calibrated XGBoost",
+          count,
+          model: "xgboost",
+          pipelineVersion: "2.0.0"
+        });
+
+      } catch (error) {
+        if (
+          error instanceof MLInferenceError &&
+          error.code === "VALIDATION_ERROR"
+        ) {
+          return res.status(400).json({
+            message: error.message,
+            count
+          });
+        }
+
+        console.error("CSV processing failed");
+
+        return res.status(503).json({
+          message: "CSV processing failed",
+          count
+        });
+
+      } finally {
+        try {
+          fs.unlinkSync(req.file.path);
+        } catch (_) {}
+      }
     }
-  });
+  );
 
   // --- Customers API ---
   app.get(api.customers.list.path, async (req, res) => {
@@ -263,106 +394,55 @@ export async function registerRoutes(
 
   // --- Prediction API ---
   app.post(api.customers.predict.path, async (req, res) => {
-    if (!req.isAuthenticated()) return res.status(401).send("Unauthorized");
+
+    if (!req.isAuthenticated()) {
+      return res.status(401).send("Unauthorized");
+    }
+
     try {
-      const payload = { ...req.body, userId: getUserId(req) };
-      const input = api.customers.predict.input.parse(payload);
 
-      // Skip active model check since we are using a standalone LLM endpoint
+      const payload = {
+        ...req.body,
+        userId: getUserId(req)
+      };
 
-      // Try Local Random Forest first as it is deterministic and specific to this model
-      let parsedData: { prediction: boolean; probability: number; explanation?: any[] } | null = null;
-      
-      try {
-        console.log("Attempting Local Random Forest Prediction...");
-        const rfResult = await getRawRandomForestPrediction(input);
-        if (rfResult) {
-          parsedData = {
-            prediction: rfResult.prediction,
-            probability: rfResult.probability,
-            explanation: rfResult.explanation
-          };
-        }
-      } catch (err: any) {
-        console.warn("Local RF failed, attempting LLM or heuristic:", err.message);
-      }
+      const input =
+        api.customers.predict.input.parse(payload);
 
-      if (!parsedData) {
-        // Fallback to LLM
-        try {
-          const systemPrompt = `You are a churn prediction classification API. Evaluate the customer metrics and decide if they will churn (1) or stay (0). 
-          Respond ONLY with a valid JSON object in exactly this format: {"prediction": 1, "confidence_score": 0.85}
-          Do not include markdown blocks, explanations, or any other conversational text whatsoever.`;
+      const result = await predictCustomer(
+        input,
+        true
+      );
 
-          const userPrompt = `Customer metrics:\nAge: ${input.age || 35}\nIncome: $${input.income || 50000}\nTenure: ${input.tenure || 0} years\nUsage Score: ${input.usage || 200}\nContract Type: ${input.contract || 'Month-to-month'}\nInternet Service: ${input.internetService || 'Fiber optic'}\nTech Support: ${input.techSupport || 'No'}\nPayment Method: ${input.paymentMethod || 'Electronic check'}`;
+      const probability = result.churn_probability;
 
-          const controller = new AbortController();
-          const timeout = setTimeout(() => controller.abort(), 8000); // 8s timeout
+      const prediction =
+        result.churn_prediction === 1;
 
-          const llmEndpoint = process.env.LLM_ENDPOINT || "http://localhost:1234/v1/chat/completions";
-          const response = await fetch(llmEndpoint, {
-            method: "POST",
-            signal: controller.signal,
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              model: process.env.LLM_MODEL || "google/gemma-3-4b",
-              messages: [
-                { role: "system", content: systemPrompt },
-                { role: "user", content: userPrompt }
-              ],
-              temperature: 0.1,
-              max_tokens: 150
-            })
-          });
-          clearTimeout(timeout);
+      const riskLevel =
+        toLegacyRiskLevel(result.risk_level);
 
-          if (response.ok) {
-            const data = await response.json() as any;
-            const content: string = data.choices?.[0]?.message?.content || "";
-            const jsonMatch = content.match(/\{[\s\S]*?\}/);
-            if (jsonMatch) {
-              const llmJson = JSON.parse(jsonMatch[0]);
-              parsedData = {
-                prediction: llmJson.prediction === 1,
-                probability: llmJson.confidence_score
-              };
-            }
-          }
-        } catch (err: any) {
-          console.warn("LLM failed, using heuristic:", err.message);
-        }
-      }
+      const {
+        explanation,
+        strategy,
+        aiInsight,
+        detailedExplanation,
+      } = buildPredictionInsights(result);
 
-      // If still no prediction, use heuristic
-      if (!parsedData) {
-          const tenure = Number(input.tenure) || 0;
-          const contract = String(input.contract || '').toLowerCase();
-          const techSupport = String(input.techSupport || '').toLowerCase();
-          const internetSvc = String(input.internetService || '').toLowerCase();
+      const analytics =
+        calculateAnalytics(input, probability);
 
-          let prob = Math.max(0.1, 0.85 - tenure * 0.01);
-          if (contract.includes('two year')) prob -= 0.25;
-          else if (contract.includes('one year')) prob -= 0.10;
-          if (techSupport === 'yes') prob -= 0.10;
-          if (internetSvc.includes('fiber')) prob += 0.08;
-          prob = Math.max(0.05, Math.min(0.97, prob));
+      const churnCost = analytics.churnCost;
 
-          parsedData = {
-            prediction: prob > 0.5,
-            probability: parseFloat(prob.toFixed(2))
-          };
-      }
+      const segment = analytics.segment;
 
-      const probability = parsedData.probability;
-      const prediction = parsedData.prediction;
-      const riskLevel = probability > 0.7 ? "High" : (probability > 0.4 ? "Medium" : "Low");
-
-      let impacts = parsedData.explanation || [
-        { feature: "Tenure", impact: probability > 0.5 ? -0.2 : 0.3, value: String(input.tenure || 0) },
-        { feature: "Usage Score", impact: probability > 0.5 ? 0.15 : -0.1, value: String(input.usage || 200) }
-      ];
-
-      const { churnCost, segment, alertLevel } = calculateAnalytics(input, probability);
+      const alertLevel =
+        result.risk_level === "CRITICAL"
+          ? "Critical"
+          : result.risk_level === "HIGH" ||
+            result.risk_level === "MEDIUM"
+              ? "Warning"
+              : "Normal";
 
       const customer = await storage.createCustomer({
         ...input,
@@ -371,64 +451,180 @@ export async function registerRoutes(
         riskLevel,
         churnCost,
         segment,
-        alertLevel
+        alertLevel,
       }, getUserId(req));
 
-      impacts.sort((a: { impact: number }, b: { impact: number }) => Math.abs(b.impact) - Math.abs(a.impact));
-      const strategy = getRetentionStrategy(impacts[0]?.feature, riskLevel);
-      const aiInsight = await getAIInsight(input, { riskLevel, probability, segment, churnCost });
-      const detailedExplanation = await getDetailedChurnExplanation(input, { riskLevel, probability, segment, churnCost }, impacts);
-
-      res.json({
+      return res.json({
         prediction,
         probability,
         riskLevel,
-        explanation: impacts.slice(0, 3),
+        explanation: explanation.slice(0, 3),
         strategy,
         aiInsight,
         detailedExplanation,
         segment,
         churnCost,
         alertLevel,
-        customerId: customer.id
+        customerId: customer.id,
+
+        model: result.model,
+        pipelineVersion: result.pipeline_version,
+        decisionThreshold: result.decision_threshold,
+        detailedRiskLevel: result.risk_level,
+        priority: result.priority,
+        recommendedAction: result.recommended_action,
+
+        explanationMethod: result.explanation_method,
+        baselineProbability: result.baseline_probability,
+        reconstructedProbability: result.reconstructed_probability,
+        additivityVerified: result.additivity_verified,
+
+        featureContributions: explanation,
+        topRiskFactors: result.top_risk_factors,
+        topProtectiveFactors: result.top_protective_factors,
       });
 
-    } catch (error: any) {
-      console.error("Prediction Endpoint error:", error);
-      res.status(500).json({ message: "Prediction Endpoint failed" });
+    } catch (error: unknown) {
+
+      if (error instanceof z.ZodError) {
+
+        return res.status(400).json({
+          message: error.issues[0]?.message ||
+            "Invalid customer data",
+          code: "VALIDATION_ERROR",
+        });
+      }
+
+      if (error instanceof MLInferenceError) {
+
+        if (error.code === "VALIDATION_ERROR") {
+
+          return res.status(400).json({
+            message: error.message,
+            code: error.code,
+          });
+        }
+
+        console.error(
+          "ML inference failed:",
+          error.code
+        );
+
+        return res.status(
+          error.code === "TIMEOUT" ? 504 : 503
+        ).json({
+          message: "ML prediction service unavailable",
+          code: error.code,
+        });
+      }
+
+      console.error("Prediction endpoint failed");
+
+      return res.status(500).json({
+        message: "Prediction endpoint failed",
+      });
     }
   });
 
-  // --- Model Training API ---
+  // --- Verified Model Registration API ---
   app.post(api.models.train.path, async (req, res) => {
-    if (!req.isAuthenticated()) return res.status(401).send("Unauthorized");
+    if (!req.isAuthenticated()) {
+      return res.status(401).send("Unauthorized");
+    }
+
     try {
-      const algorithm = req.body.algorithm || "Gemma-3-4b LLM";
+      const { algorithm } = api.models.train.input.parse(req.body);
 
-      // Since we are using an external LLM, we mock the training process. 
-      // It just provisions the model in the database to keep the UI happy.
-      await new Promise(resolve => setTimeout(resolve, 1500)); // simulate work
+      if (algorithm !== "XGBoost") {
+        return res.status(400).json({
+          message: "Only the verified XGBoost v2 model is available"
+        });
+      }
 
-      // Save to database
+      const reportPath = path.join(
+        process.cwd(), "server/ml/reports/final_evaluation_report.json"
+      );
+
+      const artifactPath = path.join(
+        process.cwd(), "server/ml/artifacts/churn_model_v2.joblib"
+      );
+
+      const report = JSON.parse(
+        fs.readFileSync(reportPath, "utf8")
+      );
+
+      const checksum = createHash("sha256")
+        .update(fs.readFileSync(artifactPath))
+        .digest("hex");
+
+      if (
+        report.model !== "xgboost" ||
+        report.pipeline_version !== "2.0.0" ||
+        report.test_evaluated !== true ||
+        report.artifact.sha256 !== checksum
+      ) {
+        throw new Error("Model verification failed");
+      }
+
+      const metrics = report.test_metrics.optimized_threshold;
+
+      for (const key of ["accuracy", "precision", "recall", "f1"]) {
+        if (
+          typeof metrics[key] !== "number" ||
+          !Number.isFinite(metrics[key]) ||
+          metrics[key] < 0 ||
+          metrics[key] > 1
+        ) {
+          throw new Error("Invalid evaluation metrics");
+        }
+      }
+
+      const userId = getUserId(req);
+
+      const existing = (await storage.getModels(userId)).find(
+        model => model.name === "Calibrated XGBoost v2" &&
+          model.filePath === "server/ml/artifacts/churn_model_v2.joblib"
+      );
+
+      if (existing) {
+        await storage.activateModel(existing.id, userId);
+        return res.json({ ...existing, isActive: true });
+      }
+
       const model = await storage.createModel({
-        name: `${algorithm} Model`,
-        type: "LLM Completion",
-        filePath: process.env.LLM_ENDPOINT || "http://localhost:1234", // store the endpoint as reference
-        accuracy: 0.95,
-        precision: 0.92,
-        recall: 0.91,
-        f1Score: 0.93,
-        features: ["age", "income", "tenure", "usage"],
+        name: "Calibrated XGBoost v2",
+        type: "XGBoost",
+        filePath: "server/ml/artifacts/churn_model_v2.joblib",
+        accuracy: metrics.accuracy,
+        precision: metrics.precision,
+        recall: metrics.recall,
+        f1Score: metrics.f1,
+        features: [
+          "gender", "seniorCitizen", "partner", "dependents",
+          "tenure", "phoneService", "multipleLines",
+          "internetService", "onlineSecurity", "onlineBackup",
+          "deviceProtection", "techSupport", "streamingTV",
+          "streamingMovies", "contract", "paperlessBilling",
+          "paymentMethod", "monthlyCharges", "totalCharges"
+        ],
         isActive: true,
-        userId: getUserId(req)
-      }, getUserId(req));
+        userId
+      }, userId);
 
-      await storage.activateModel(model._id, getUserId(req));
-      res.json(model);
+      await storage.activateModel(model.id, userId);
+
+      return res.json(model);
 
     } catch (error) {
-      console.error("Training execution error:", error);
-      res.status(500).json({ message: "Training execution failed" });
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({
+          message: "Invalid model selection"
+        });
+      }
+
+      return res.status(503).json({
+        message: "Verified model registration failed"
+      });
     }
   });
 
@@ -458,52 +654,7 @@ export async function registerRoutes(
     if (!req.isAuthenticated()) return res.status(401).send("Unauthorized");
     try {
       const userId = getUserId(req);
-      let stats = await storage.getDashboardStats(userId);
-      
-      // Auto-seed realistic sample data if empty
-      if (stats.totalCustomers === 0) {
-        console.log("No customers found for user, seeding realistically...");
-        for (let i = 0; i < 20; i++) {
-          const tenure = Math.floor(Math.random() * 72) + 1;
-          const monthlyCharges = Math.floor(Math.random() * 100) + 20;
-          const totalCharges = tenure * monthlyCharges;
-          const probability = Math.random();
-          const { churnCost, segment, alertLevel } = calculateAnalytics({ tenure, monthlyCharges }, probability);
-          
-          await storage.createCustomer({
-            gender: Math.random() > 0.5 ? "Male" : "Female",
-            seniorCitizen: Math.random() > 0.8 ? 1 : 0,
-            partner: Math.random() > 0.5 ? "Yes" : "No",
-            dependents: Math.random() > 0.7 ? "Yes" : "No",
-            tenure,
-            phoneService: "Yes",
-            multipleLines: Math.random() > 0.5 ? "Yes" : "No",
-            internetService: Math.random() > 0.5 ? "Fiber optic" : "DSL",
-            onlineSecurity: Math.random() > 0.5 ? "Yes" : "No",
-            onlineBackup: Math.random() > 0.5 ? "Yes" : "No",
-            deviceProtection: Math.random() > 0.5 ? "Yes" : "No",
-            techSupport: Math.random() > 0.5 ? "Yes" : "No",
-            streamingTV: Math.random() > 0.5 ? "Yes" : "No",
-            streamingMovies: Math.random() > 0.5 ? "Yes" : "No",
-            contract: tenure > 24 ? "Two year" : (tenure > 12 ? "One year" : "Month-to-month"),
-            paperlessBilling: "Yes",
-            paymentMethod: "Electronic check",
-            monthlyCharges,
-            totalCharges,
-            churn: probability > 0.7,
-            prediction: probability > 0.5,
-            predictionProbability: probability,
-            riskLevel: probability > 0.7 ? "High" : (probability > 0.4 ? "Medium" : "Low"),
-            churnCost,
-            segment,
-            alertLevel,
-            age: Math.floor(Math.random() * 60) + 20,
-            income: Math.floor(Math.random() * 80000) + 30000,
-            usage: Math.floor(Math.random() * 500) + 50
-          }, userId);
-        }
-        stats = await storage.getDashboardStats(userId);
-      }
+      const stats = await storage.getDashboardStats(userId);
 
       const recent = await storage.getRecentPredictions(userId);
       res.json({

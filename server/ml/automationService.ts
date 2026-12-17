@@ -14,86 +14,38 @@ export async function autoApplyBestTactics(
     riskLevel: string,
     confidenceThreshold = 0.85
 ) {
-    try {
-        const recommendations = await getRecommendedTactics(
-            customerData,
-            churnProbability,
-            riskLevel
-        );
+    const recommendations = await getRecommendedTactics(
+        customerData,
+        churnProbability,
+        riskLevel
+    );
 
-        if (recommendations.length === 0) {
-            return { success: false, message: "No tactics recommended" };
-        }
-
-        const topTactic = recommendations[0];
-
-        if (!topTactic.confidence || topTactic.confidence < confidenceThreshold) {
-            return {
-                success: false,
-                message: `Top tactic confidence (${(topTactic.confidence * 100).toFixed(0)}%) below threshold (${(confidenceThreshold * 100).toFixed(0)}%)`,
-                topTactic,
-            };
-        }
-
-        const result = await applyTactic(
-            customerId,
-            (topTactic as any).id!,
-            churnProbability,
-            `Auto-applied by system (Confidence: ${(topTactic.confidence * 100).toFixed(0)}%)`
-        );
-
-        return {
-            success: true,
-            message: "Tactic auto-applied successfully",
-            tacticApplied: topTactic,
-            applicationId: result.applicationId,
-        };
-    } catch (error) {
-        console.error("Auto-apply error:", error);
-        return { success: false, message: "Failed to auto-apply tactic" };
-    }
+    return {
+        success: false,
+        message: "Manual approval required. Tactic scores are rule-based.",
+        topTactic: recommendations[0]
+    };
 }
 
-/**
- * Send Email Campaign
- */
 export async function sendRetentionEmail(
     customerId: string | object,
     customerData: any,
     tacticId: string | object,
     tacticDetails: any
 ) {
-    try {
-        const emailContent = generateRetentionEmail(customerData, tacticDetails);
+    const emailContent = generateRetentionEmail(
+        customerData,
+        tacticDetails
+    );
 
-        const campaign = {
-            _id: `email_${Date.now()}`,
-            customerId: String(customerId),
-            tacticId: String(tacticId),
-            subject: emailContent.subject,
-            emailBody: emailContent.body,
-            status: "sent",
-            sentAt: new Date(),
-        };
-        emailCampaigns.push(campaign);
-
-        console.log(`[EMAIL] Sent retention email to customer ${customerId}`);
-        console.log(`Subject: ${emailContent.subject}`);
-
-        return {
-            success: true,
-            message: "Email sent successfully",
-            emailContent,
-        };
-    } catch (error) {
-        console.error("Email sending error:", error);
-        return { success: false, message: "Failed to send email" };
-    }
+    return {
+        success: false,
+        status: "DRAFT_ONLY",
+        message: "Email draft generated. No delivery provider configured.",
+        emailContent
+    };
 }
 
-/**
- * Generate personalized retention email
- */
 function generateRetentionEmail(customerData: any, tactic: any) {
     const firstName = customerData.customerName?.split(" ")[0] || "Valued Customer";
 
@@ -195,22 +147,20 @@ export async function getABTestResults(testId: string | object) {
     };
 }
 
-function calculateStatisticalSignificance(nA: number, sA: number, nB: number, sB: number): string {
-    const totalSamples = nA + nB;
-    if (totalSamples < 30) return "Insufficient data";
-    if (totalSamples < 100) return "Low confidence";
-    if (totalSamples < 500) return "Medium confidence";
-    return "High confidence";
+function calculateStatisticalSignificance(
+    nA: number,
+    sA: number,
+    nB: number,
+    sB: number
+): string {
+    return "Not statistically evaluated";
 }
 
-/**
- * Bulk auto-apply for high-risk customers
- */
 export async function bulkAutoApply(userId: number, threshold = 0.85) {
-    // Since we can't query Mongoose, return a mock result
+    // No bulk actions are executed.
     return {
-        success: true,
-        message: "Bulk processing completed",
+        success: false,
+        message: "Bulk automation disabled pending validated outcomes",
         results: {
             processed: 0,
             applied: 0,

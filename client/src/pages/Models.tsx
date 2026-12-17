@@ -4,7 +4,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter }
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { BrainCircuit, Play, CheckCircle, BarChart3, Clock } from "lucide-react";
-import { Progress } from "@/components/ui/progress";
 import { format } from "date-fns";
 
 export default function Models() {
@@ -16,7 +15,7 @@ export default function Models() {
     <Layout>
       <div className="mb-8">
         <h1 className="text-3xl font-bold text-foreground">Machine Learning Models</h1>
-        <p className="text-muted-foreground mt-1">Manage and train churn prediction algorithms</p>
+        <p className="text-muted-foreground mt-1">Manage verified churn prediction models</p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
@@ -26,9 +25,9 @@ export default function Models() {
             <CardHeader>
               <div className="flex justify-between items-start">
                 <div>
-                  <Badge className="mb-2 bg-green-500 hover:bg-green-600">Active Production Model</Badge>
+                  <Badge className="mb-2 bg-green-500 hover:bg-green-600">Registered Model</Badge>
                   <CardTitle className="text-2xl">{activeModel ? activeModel.name : "No Active Model"}</CardTitle>
-                  <CardDescription>Currently handling all real-time predictions</CardDescription>
+                  <CardDescription>Registered model evaluation metrics</CardDescription>
                 </div>
                 <BrainCircuit className="w-12 h-12 text-primary opacity-20" />
               </div>
@@ -92,20 +91,20 @@ export default function Models() {
         <div>
           <Card className="sticky top-8 border-border shadow-md">
             <CardHeader>
-              <CardTitle>Train New Model</CardTitle>
-              <CardDescription>Select an algorithm to retrain on latest data</CardDescription>
+              <CardTitle>Register Verified Model</CardTitle>
+              <CardDescription>Register the evaluated XGBoost v2 artifact</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="space-y-2">
                 <Button
                   variant="outline"
                   className="w-full justify-start h-auto py-4 px-4 hover:border-primary hover:bg-primary/5"
-                  onClick={() => train("Gemma-3-4b")}
+                  onClick={() => train("XGBoost")}
                   disabled={isPending}
                 >
                   <div className="text-left">
-                    <div className="font-semibold">Connect Local LLM</div>
-                    <div className="text-xs text-muted-foreground font-normal">Provision google/gemma-3-4b via local endpoint</div>
+                    <div className="font-semibold">Register XGBoost v2</div>
+                    <div className="text-xs text-muted-foreground font-normal">Calibrated XGBoost with verified evaluation metrics</div>
                   </div>
                 </Button>
 
@@ -114,12 +113,12 @@ export default function Models() {
               {isPending && (
                 <div className="space-y-2 pt-4">
                   <div className="flex justify-between text-xs font-medium">
-                    <span>Training in progress...</span>
-                    <span>75%</span>
+                    <span>Verifying model artifact...</span>
+                    <span>Please wait</span>
                   </div>
-                  <Progress value={75} className="h-2" />
+                  <div className="h-2 rounded-full bg-primary/20 animate-pulse" />
                   <p className="text-xs text-muted-foreground text-center pt-2">
-                    This may take a minute depending on dataset size
+                    Checking artifact integrity and evaluation report
                   </p>
                 </div>
               )}

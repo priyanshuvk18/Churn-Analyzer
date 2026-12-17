@@ -61,7 +61,13 @@ export async function detectAccuracyDegradation(modelId: string) {
         .slice(0, 10);
 
     if (recentPerformance.length < 2) {
-        return { degraded: false, shouldRetrain: false, currentAccuracy: 0.95, baselineAccuracy: 0.95 };
+        return {
+            degraded: false,
+            shouldRetrain: false,
+            currentAccuracy: recentPerformance[0]?.accuracy ?? null,
+            baselineAccuracy: null,
+            status: "INSUFFICIENT_DATA"
+        };
     }
 
     const baseline = recentPerformance[recentPerformance.length - 1];
@@ -83,47 +89,25 @@ export async function detectAccuracyDegradation(modelId: string) {
 /**
  * Calculate and store feature distributions (for drift detection)
  */
-export async function captureFeatureDistributions(isBaseline = false) {
-    // Store sample feature distributions in memory
-    const sampleFeatures = [
-        { featureName: 'tenure', mean: 32.4, median: 29, stdDev: 24.6, min: 0, max: 72, baseline: isBaseline, capturedAt: new Date() },
-        { featureName: 'monthlyCharges', mean: 64.8, median: 70.4, stdDev: 30.1, min: 18.3, max: 118.8, baseline: isBaseline, capturedAt: new Date() },
-        { featureName: 'totalCharges', mean: 2283.3, median: 1397.5, stdDev: 2266.8, min: 18.8, max: 8684.8, baseline: isBaseline, capturedAt: new Date() },
-        { featureName: 'gender', categoricalCounts: { Male: 3555, Female: 3488 }, baseline: isBaseline, capturedAt: new Date() },
-        { featureName: 'contract', categoricalCounts: { 'Month-to-month': 3875, 'One year': 1473, 'Two year': 1695 }, baseline: isBaseline, capturedAt: new Date() },
-        { featureName: 'paymentMethod', categoricalCounts: { 'Electronic check': 2365, 'Mailed check': 1612, 'Bank transfer (automatic)': 1544, 'Credit card (automatic)': 1522 }, baseline: isBaseline, capturedAt: new Date() },
-        { featureName: 'internetService', categoricalCounts: { 'Fiber optic': 3096, 'DSL': 2421, 'No': 1526 }, baseline: isBaseline, capturedAt: new Date() },
-    ];
-
-    for (const feat of sampleFeatures) {
-        featureDistributions.push({ _id: `feat_${Date.now()}_${feat.featureName}`, ...feat });
-    }
-    console.log(`Captured feature distributions (baseline: ${isBaseline})`);
-}
-
-/**
- * Detect data drift by comparing current vs baseline distributions
- */
-export async function detectDataDrift() {
-    const baseline = featureDistributions.filter(d => d.baseline === true);
-
-    if (baseline.length === 0) {
-        await captureFeatureDistributions(true);
-        return { driftDetected: false, driftedFeatures: [], message: "Baseline captured" };
-    }
-
-    // No drift in static data
+export async function captureFeatureDistributions(
+    isBaseline = false
+) {
     return {
-        driftDetected: false,
-        driftedFeatures: [],
-        totalFeatures: baseline.length,
-        message: "No significant drift detected",
+        captured: false,
+        baseline: isBaseline,
+        message: "Observed feature distributions are not configured"
     };
 }
 
-/**
- * Record prediction validation (ground truth)
- */
+export async function detectDataDrift() {
+    return {
+        driftDetected: false,
+        driftedFeatures: [],
+        status: "NOT_EVALUATED",
+        message: "Insufficient observed feature distributions"
+    };
+}
+
 export async function recordPredictionValidation(
     customerId: string | object,
     predictedChurn: boolean,
@@ -227,7 +211,7 @@ function generateRecommendations(accuracyCheck: any, driftCheck: any) {
     }
 
     if (recommendations.length === 0) {
-        recommendations.push("✅ Model is performing well. No action needed.");
+        recommendations.push("✅ No degradation alert available. Review monitoring data coverage.");
     }
 
     return recommendations;
