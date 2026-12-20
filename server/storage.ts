@@ -164,8 +164,17 @@ class DatabaseStorage implements IStorage {
   async getDashboardStats(userId: string | number): Promise<any> {
     const allCustomers = await this.getCustomers(userId);
     const totalCustomers = allCustomers.length;
-    const churned = allCustomers.filter((c: any) => c.churn || c.prediction === 1 || c.prediction === true);
-    const churnRate = totalCustomers > 0 ? (churned.length / totalCustomers) * 100 : 0;
+    const churned = allCustomers.filter((c: any) => c.prediction === 1 || c.prediction === true);
+    const predictedCustomers = allCustomers.filter(
+      (c: any) => c.predictionProbability !== null &&
+        c.predictionProbability !== undefined
+    );
+    const churnRate = predictedCustomers.length > 0
+      ? (churned.filter((c: any) =>
+          c.predictionProbability !== null &&
+          c.predictionProbability !== undefined
+        ).length / predictedCustomers.length) * 100
+      : 0;
     const highRisk = allCustomers.filter((c: any) => c.riskLevel === "High");
     const revenueAtRisk = highRisk.reduce((sum: number, c: any) => sum + (Number(c.monthlyCharges) || 0), 0);
     const totalChurnCost = allCustomers.reduce((sum: number, c: any) => sum + (Number(c.churnCost) || 0), 0);

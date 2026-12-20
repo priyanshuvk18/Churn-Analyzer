@@ -59,7 +59,10 @@ export const api = {
           explanation: z.array(z.object({
             feature: z.string(),
             impact: z.number(),
-            value: z.any()
+            value: z.any(),
+            featureKey: z.string().optional(),
+            direction: z.string().optional(),
+            impactPercentagePoints: z.number().optional()
           })),
           strategy: z.object({
             name: z.string(),
@@ -70,7 +73,29 @@ export const api = {
           segment: z.string().optional(),
           churnCost: z.number().optional(),
           alertLevel: z.string().optional(),
-          customerId: z.number().optional()
+          customerId: z.number().optional(),
+          model: z.string().optional(),
+          pipelineVersion: z.string().optional(),
+          decisionThreshold: z.number().optional(),
+          detailedRiskLevel: z.enum([
+            "LOW", "MEDIUM", "HIGH", "CRITICAL"
+          ]).optional(),
+          priority: z.number().optional(),
+          recommendedAction: z.string().optional(),
+          explanationMethod: z.string().optional(),
+          baselineProbability: z.number().optional(),
+          reconstructedProbability: z.number().optional(),
+          additivityVerified: z.boolean().optional(),
+          featureContributions: z.array(z.object({
+            feature: z.string(),
+            featureKey: z.string(),
+            value: z.any(),
+            impact: z.number(),
+            direction: z.string(),
+            impactPercentagePoints: z.number()
+          })).optional(),
+          topRiskFactors: z.array(z.any()).optional(),
+          topProtectiveFactors: z.array(z.any()).optional()
         }),
         500: errorSchemas.internal
       }

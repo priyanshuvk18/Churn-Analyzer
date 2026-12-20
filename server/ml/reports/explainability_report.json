@@ -1,0 +1,93 @@
+{
+    "generated_at": "2026-12-17T13:05:34.179122+00:00",
+    "model": "xgboost",
+    "pipeline_version": "2.0.0",
+    "method": "permutation_shap",
+    "dataset": "validation",
+    "sample_size": 30,
+    "global_feature_importance": [
+        {
+            "feature": "contract",
+            "mean_absolute_shap": 0.07340775646667615
+        },
+        {
+            "feature": "tenure",
+            "mean_absolute_shap": 0.0631762068036101
+        },
+        {
+            "feature": "internetService",
+            "mean_absolute_shap": 0.036784682789067304
+        },
+        {
+            "feature": "onlineSecurity",
+            "mean_absolute_shap": 0.03507946442811084
+        },
+        {
+            "feature": "monthlyCharges",
+            "mean_absolute_shap": 0.02644437895968354
+        },
+        {
+            "feature": "techSupport",
+            "mean_absolute_shap": 0.02510056562276164
+        },
+        {
+            "feature": "paymentMethod",
+            "mean_absolute_shap": 0.02296522279690592
+        },
+        {
+            "feature": "paperlessBilling",
+            "mean_absolute_shap": 0.02161584851520009
+        },
+        {
+            "feature": "totalCharges",
+            "mean_absolute_shap": 0.021162055867935372
+        },
+        {
+            "feature": "multipleLines",
+            "mean_absolute_shap": 0.018135009151000105
+        },
+        {
+            "feature": "onlineBackup",
+            "mean_absolute_shap": 0.014446831185706535
+        },
+        {
+            "feature": "dependents",
+            "mean_absolute_shap": 0.01011813779735682
+        },
+        {
+            "feature": "streamingMovies",
+            "mean_absolute_shap": 0.008264259051964491
+        },
+        {
+            "feature": "seniorCitizen",
+            "mean_absolute_shap": 0.005899273947211834
+        },
+        {
+            "feature": "deviceProtection",
+            "mean_absolute_shap": 0.0037402037842129377
+        },
+        {
+            "feature": "streamingTV",
+            "mean_absolute_shap": 0.0028362483020474795
+        },
+        {
+            "feature": "gender",
+            "mean_absolute_shap": 0.00203974780758217
+        },
+        {
+            "feature": "phoneService",
+            "mean_absolute_shap": 0.0005153885661852764
+        },
+        {
+            "feature": "partner",
+            "mean_absolute_shap": 0.0003554007019378376
+        }
+    ],
+    "risk_distribution": {
+        "LOW": 14,
+        "MEDIUM": 8,
+        "HIGH": 5,
+        "CRITICAL": 3
+    },
+    "additivity_verified": true
+}

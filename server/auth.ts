@@ -32,7 +32,8 @@ async function comparePasswords(supplied: string, stored: string) {
     const [hashed, salt] = parts;
     const hashedBuf = Buffer.from(hashed, "hex");
     const suppliedBuf = (await scryptAsync(supplied, salt, 64)) as Buffer;
-    return timingSafeEqual(hashedBuf, suppliedBuf);
+    return hashedBuf.length === suppliedBuf.length &&
+        timingSafeEqual(hashedBuf, suppliedBuf);
 }
 
 export function setupAuth(app: Express) {
@@ -81,7 +82,11 @@ export function setupAuth(app: Express) {
     );
 
     passport.serializeUser((user, done) => {
-        done(null, (user as any)._id);
+        const id = Number((user as any).id ?? (user as any)._id);
+        if (!Number.isSafeInteger(id) || id <= 0) {
+            return done(new Error("Invalid user ID"));
+        }
+        done(null, id);
     });
 
     passport.deserializeUser(async (id: string | number, done) => {
@@ -146,6 +151,7 @@ export function setupAuth(app: Express) {
 
     app.get("/api/auth/user", (req, res) => {
         if (!req.isAuthenticated()) return res.json(null);
-        res.json(req.user);
+        const { password: _, ...safeUser } = req.user as any;
+        res.json(safeUser);
     });
 }

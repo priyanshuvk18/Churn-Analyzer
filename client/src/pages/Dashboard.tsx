@@ -46,10 +46,7 @@ export default function Dashboard() {
 
   if (!stats) return null;
 
-  const segmentData = stats.segments.length > 0 ? stats.segments : [
-    { name: 'Regular', value: 10 },
-    { name: 'VIP', value: 5 }
-  ];
+  const segmentData = stats.segments;
 
   const alertCustomers = stats.recentPredictions.filter(c => c.riskLevel === 'High' || c.alertLevel === 'Critical');
 
@@ -86,16 +83,16 @@ export default function Dashboard() {
               title="Total Customers"
               value={stats.totalCustomers}
               icon={Users}
-              description="Active customer base"
+              description="Stored customer records"
             />
           </motion.div>
           <motion.div variants={item}>
             <StatsCard
-              title="Revenue at Risk"
+              title="Estimated Revenue Exposure"
               value={`₹${stats.revenueAtRisk.toLocaleString()}`}
               icon={TrendingDown}
               trend="down"
-              trendValue="Monthly"
+              trendValue="Estimated annual exposure"
             />
           </motion.div>
           <motion.div variants={item}>
