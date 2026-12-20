@@ -679,7 +679,10 @@ export async function registerRoutes(
     if (!req.isAuthenticated()) return res.status(401).send("Unauthorized");
     try {
       const { message, context } = api.assistant.input.parse(req.body);
-      const reply = await chatWithAssistant(message, context);
+      const result = await chatWithRetentionBot(
+        message, context?.customerId, undefined, getUserId(req)
+      );
+      const reply = result.response;
       res.json({ reply });
     } catch (error) {
       if (error instanceof z.ZodError) {
@@ -1068,22 +1071,9 @@ export async function registerRoutes(
     try {
       const { message, customerId, context } = req.body;
 
-      // Try quick answer first for common queries
-      const quickAnswer = getQuickAnswer(message, context?.customerData, context);
-
-      if (quickAnswer) {
-        return res.json({
-          response: quickAnswer,
-          suggestions: [
-            "What's the ROI of these tactics?",
-            "How do I apply these offers?",
-            "Show me success rates"
-          ]
-        });
-      }
-
-      // Use AI for complex queries
-      const result = await chatWithRetentionBot(message, customerId, context, getUserId(req));
+      const result = await chatWithRetentionBot(
+        message, customerId, undefined, getUserId(req)
+      );
       res.json(result);
     } catch (error) {
       console.error("Retention chatbot error:", error);

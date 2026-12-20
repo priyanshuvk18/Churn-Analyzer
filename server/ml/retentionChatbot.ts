@@ -1,194 +1,167 @@
-import { generateContent } from "./ai";
-import { getRecommendedTactics } from "./retentionEngine";
+import { generateRetentionGuidance } from "./groundedProvider";
 import { storage } from "../storage";
+import { predictCustomer } from "./pythonBridge";
+import { buildPredictionInsights } from "./predictionInsights";
 
-/**
- * AI Retention Support Chatbot
- */
+const suggestions = [
+    "Why is this customer at risk?",
+    "What retention actions can we take?",
+    "Show account summary"
+];
+
 export async function chatWithRetentionBot(
     message: string,
-    customerId?: string | object,
-    context?: any,
+    customerId?: string | object | number,
+    _context?: unknown,
     userId?: string | number
 ) {
-    try {
-        let customerData = null;
-        let recommendedTactics: any[] = [];
+    const respond = (response: string) => ({
+        response,
+        suggestions
+    });
 
-        if (customerId) {
-            const customer = await storage.getCustomer(String(customerId), userId);
+    const uid = Number(userId);
 
-            if (customer) {
-                customerData = customer;
+    if (!Number.isSafeInteger(uid) || uid <= 0) {
+        return respond("Authentication required.");
+    }
 
-                if (context?.churnProbability && context?.riskLevel) {
-                    recommendedTactics = await getRecommendedTactics(
-                        customerData,
-                        context.churnProbability,
-                        context.riskLevel
-                    );
-                }
-            }
+    if (
+        typeof message !== "string" ||
+        !message.trim() ||
+        message.length > 2000
+    ) {
+        return respond("Enter a valid question of up to 2000 characters.");
+    }
+
+
+    const normalized = message.trim().toLowerCase();
+
+    if (/^(hi|hello|hey|namaste|good morning|good evening|good afternoon)[!. ]*$/.test(normalized)) {
+        return respond(
+            "Hello! I am your ChurnGuard AI assistant. " +
+            "I can help with customer churn, billing concerns, " +
+            "retention strategies and customer risk analysis. " +
+            "How can I help you today?"
+        );
+    }
+
+    if (/^(thanks|thank you|thankyou|dhanyavad)[!. ]*$/.test(normalized)) {
+        return respond(
+            "You're welcome! Let me know if you need more help with customer retention."
+        );
+    }
+
+    if (customerId == null) {
+        const query = message.toLowerCase();
+
+        if (/this customer|account summary|probability|shap|their risk/.test(query)) {
+            return respond("Select a saved customer for verified customer analysis.");
         }
 
-        const systemPrompt = `You are an AI Retention Support Specialist helping support agents and customers with churn prevention.
+        const topic =
+            /bill|price|cost/.test(query) ? "billing review" :
+            /contract/.test(query) ? "contract options" :
+            /support|service/.test(query) ? "service quality" :
+            /feedback/.test(query) ? "customer feedback" :
+            "customer retention";
 
-Your knowledge base includes:
-- Customer risk analysis and churn prevention strategies
-- Retention offers and tactics
-- Account health and usage patterns
-
-Guidelines:
-- Be empathetic and solution-focused
-- Provide specific, actionable recommendations
-- Reference data when available
-- Keep responses concise and clear
-- Use a professional but friendly tone
-
-${customerData ? `
-CUSTOMER CONTEXT:
-- Customer ID: ${customerData.id}
-- Tenure: ${customerData.tenure} months
-- Monthly Charges: ${customerData.monthlyCharges}
-- Contract: ${customerData.contract}
-- Internet Service: ${customerData.internetService}
-- Tech Support: ${customerData.techSupport}
-- Payment Method: ${customerData.paymentMethod}
-${context?.churnProbability ? `- Churn Risk: ${(context.churnProbability * 100).toFixed(0)}% (${context.riskLevel})` : ''}
-` : ''}
-
-${recommendedTactics.length > 0 ? `
-RECOMMENDED RETENTION TACTICS:
-${recommendedTactics.slice(0, 3).map((t: any, i: number) => `${i + 1}. ${t.name} - ${t.description} (Confidence: ${(t.confidence * 100).toFixed(0)}%)`).join('\n')}
-` : ''}
-`;
-
-        const botResponse = await generateContent(message, systemPrompt);
-
-        if (!botResponse) {
-            return {
-                response: "AI chatbot is likely unavailable. Please ensure GEMINI_API_KEY or OPENAI_API_KEY is configured.",
-                suggestions: []
-            };
-        }
-
-        const suggestions = generateSmartSuggestions(message, customerData, context);
+        const result = await generateRetentionGuidance(topic);
 
         return {
-            response: botResponse,
+            response: result.text +
+                "\n\nSource: " + result.provider +
+                " (general guidance, not customer-specific analysis).",
             suggestions,
-            customerData: customerData ? {
-                id: customerData.id,
-                tenure: customerData.tenure,
-                monthlyCharges: customerData.monthlyCharges,
-                riskLevel: context?.riskLevel
-            } : null
+            provider: result.provider
         };
+    }
 
-    } catch (error: any) {
-        console.error("Retention chatbot error:", error);
-        return {
-            response: "I encountered an error processing your request. Please try again.",
-            suggestions: ["Why is this customer at risk?", "What offers can we make?", "Show account summary"]
-        };
+    if (
+        typeof customerId !== "string" &&
+        typeof customerId !== "number"
+    ) {
+        return respond("Invalid customer selection.");
+    }
+
+    const id = Number(customerId);
+
+    if (!Number.isSafeInteger(id) || id <= 0) {
+        return respond("Invalid customer selection.");
+    }
+
+    try {
+        const customer = await storage.getCustomer(id, uid);
+
+        if (!customer || Number(customer.userId) !== uid) {
+            return respond("Customer not found or unavailable.");
+        }
+
+        const result = await predictCustomer(customer, true);
+        const insights = buildPredictionInsights(result);
+        const query = message.toLowerCase();
+
+        const risk =
+            `Estimated churn probability: ${(result.churn_probability * 100).toFixed(2)}%` +
+            `\nRisk level: ${result.risk_level}` +
+            `\nModel: ${result.model} v${result.pipeline_version}` +
+            `\nDecision threshold: ${(result.decision_threshold * 100).toFixed(0)}%`;
+
+        const factors = (result.top_risk_factors ?? [])
+            .slice(0, 5)
+            .map(f =>
+                `${f.feature}: ${f.value} (+${f.impact_percentage_points.toFixed(2)} percentage points)`
+            ).join("\n");
+
+        if (/roi|success rate|history|accepted|benchmark|lifetime value/.test(query)) {
+            return respond(
+                "Verified historical retention outcomes are not available " +
+                "in this chatbot. ROI and success rates cannot be estimated reliably."
+            );
+        }
+
+        if (/summary|account|details/.test(query)) {
+            return respond(
+                `Account summary\nTenure: ${customer.tenure} months` +
+                `\nContract: ${customer.contract}` +
+                `\nMonthly charges: ${customer.monthlyCharges}` +
+                `\nInternet service: ${customer.internetService}\n\n${risk}`
+            );
+        }
+
+        if (/offer|action|tactic|recommend|discount/.test(query)) {
+            return respond(
+                `${risk}\n\n${insights.detailedExplanation}` +
+                "\n\nRecommendations require human approval. " +
+                "Their effectiveness has not been established."
+            );
+        }
+
+        if (/risk|churn|why|probability|leave/.test(query)) {
+            return respond(
+                `${risk}\n\nRisk-increasing factors:\n` +
+                `${factors || "No positive factors available."}` +
+                "\n\nSHAP explains model associations, not proven causes."
+            );
+        }
+
+        return respond(
+            "I can provide verified account summaries, churn risk, " +
+            "SHAP explanations and suggested retention actions. " +
+            "Please ask about one of these topics."
+        );
+    } catch {
+        return respond(
+            "Verified customer analysis is currently unavailable. " +
+            "No estimated or fabricated result has been substituted."
+        );
     }
 }
 
-/**
- * Generate contextual follow-up suggestions
- */
-function generateSmartSuggestions(
-    message: string,
-    customerData: any,
-    context: any
-): string[] {
-    const lowerMessage = message.toLowerCase();
-
-    if (lowerMessage.includes('risk') || lowerMessage.includes('churn') || lowerMessage.includes('why')) {
-        return [
-            "What retention tactics do you recommend?",
-            "What's the probability they'll leave?",
-            "Has anything been tried before?",
-            "Show me similar customer cases"
-        ];
-    }
-
-    if (lowerMessage.includes('offer') || lowerMessage.includes('deal') || lowerMessage.includes('discount') || lowerMessage.includes('tactic')) {
-        return [
-            "Which offer has the best success rate?",
-            "What's the cost vs. benefit?",
-            "Can we auto-apply the best offer?",
-            "Show me the ROI of each tactic"
-        ];
-    }
-
-    if (lowerMessage.includes('account') || lowerMessage.includes('summary') || lowerMessage.includes('details')) {
-        return [
-            "What's their payment history?",
-            "How long have they been a customer?",
-            "What services do they use?",
-            "What's their lifetime value?"
-        ];
-    }
-
-    if (lowerMessage.includes('success') || lowerMessage.includes('history') || lowerMessage.includes('tried')) {
-        return [
-            "What offers were accepted?",
-            "What didn't work?",
-            "Show success rate by tactic type",
-            "Compare to industry benchmarks"
-        ];
-    }
-
-    if (customerData) {
-        if (context?.riskLevel === 'High') {
-            return [
-                "What's the best offer for high-risk customers?",
-                "How urgent is this situation?",
-                "Can we schedule a call?",
-                "What's worked for similar customers?"
-            ];
-        }
-        return [
-            "Why is this customer at risk?",
-            "What retention offers can we make?",
-            "Show account summary",
-            "What's the expected ROI?"
-        ];
-    }
-
-    return [
-        "Why is this customer at risk?",
-        "What retention tactics work best?",
-        "Show me success rates",
-        "How do I reduce churn?"
-    ];
-}
-
-/**
- * Quick answer templates for common questions
- */
-export function getQuickAnswer(query: string, customerData: any, context: any): string | null {
-    const lowerQuery = query.toLowerCase();
-
-    if (lowerQuery.includes('account summary') || lowerQuery === 'summary') {
-        if (!customerData) return "Please select a customer to view their account summary.";
-        return `📊 **Account Summary**\n\n**Customer Details:**\n- ID: ${customerData.id}\n- Tenure: ${customerData.tenure} months\n- Contract: ${customerData.contract}\n- Monthly Charges: ₹${customerData.monthlyCharges}\n\n**Services:**\n- Internet: ${customerData.internetService}\n- Tech Support: ${customerData.techSupport}\n- Phone Service: ${customerData.phoneService}\n\n**Payment:**\n- Method: ${customerData.paymentMethod}\n- Paperless Billing: ${customerData.paperlessBilling}\n${context?.churnProbability ? `\n**Risk Status:**\n- Churn Probability: ${(context.churnProbability * 100).toFixed(0)}%\n- Risk Level: ${context.riskLevel}\n- Status: ${context.riskLevel === 'High' ? '🔴 Urgent attention needed' : context.riskLevel === 'Medium' ? '🟡 Monitor closely' : '🟢 Looking good'}` : ''}`;
-    }
-
-    if (lowerQuery.includes('why') && (lowerQuery.includes('risk') || lowerQuery.includes('churn'))) {
-        if (!context?.churnProbability) {
-            return "Run a churn prediction first to see risk factors.";
-        }
-        return `🎯 **Risk Analysis**\n\nThis customer has a **${(context.churnProbability * 100).toFixed(0)}%** chance of churning (${context.riskLevel} Risk).\n\n**Key Risk Factors:**\n${context.explanation ? context.explanation.slice(0, 3).map((e: any, i: number) => `${i + 1}. ${e.feature}: ${e.value} (${e.impact > 0 ? '+' : ''}${(e.impact * 100).toFixed(0)}% impact)`).join('\n') : '- Analysis not available'}\n\n**What this means:**\n${context.riskLevel === 'High' ? 'Immediate action required.' : context.riskLevel === 'Medium' ? 'Proactive outreach recommended.' : 'Low immediate risk.'}`;
-    }
-
-    if (lowerQuery.includes('offer') || lowerQuery.includes('suggest') || lowerQuery.includes('tactic')) {
-        if (!context?.recommendedTactics || context.recommendedTactics.length === 0) {
-            return "No retention tactics currently recommended for this customer.";
-        }
-        return `💡 **Recommended Offers**\n${context.recommendedTactics.slice(0, 3).map((t: any, i: number) => `\n**${i + 1}. ${t.name}** (${(t.confidence * 100).toFixed(0)}% confidence)\n- Category: ${t.category}\n- Description: ${t.description}\n- Cost: ₹${t.estimatedCost}`).join('\n')}`;
-    }
-
+export function getQuickAnswer(
+    _query: string,
+    _customerData: unknown,
+    _context: unknown
+): string | null {
     return null;
 }

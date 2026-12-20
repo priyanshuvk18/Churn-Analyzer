@@ -137,64 +137,9 @@ export async function getRawRandomForestPrediction(customerData: any): Promise<a
     });
 }
 
-// --- MOCK DATA GENERATORS ---
-const MOCK_INSIGHTS = [
-    "The customer's high monthly bill compared to their usage suggests they are overpaying. Offering a cheaper plan could retain them.",
-    "Data usage has dropped significantly in the last 3 months, indicating they might be using a competitor's service.",
-    "Technical support interactions have been frequent and unresolved. Immediate escalation to a senior support agent is recommended.",
-    "This customer is on a month-to-month contract and has been with us for over 2 years. They are a prime candidate for a long-term contract incentive."
-];
-
-const MOCK_ACTIONS = [
-    "Offer a 15% discount for a 12-month contract renewal.",
-    "Schedule a complimentary service health check with a technician.",
-    "Upgrade their internet speed to the next tier for free for 3 months.",
-    "Send a personalized apology email from the customer success manager."
-];
-
-const MOCK_REPLIES = {
-    risk: [
-        "Based on the analysis, this customer is showing signs of 'price sensitivity'. Competitors are offering lower rates for similar speed.",
-        "The usage metrics indicate a 40% drop in login activity. This is a strong leading indicator of churn.",
-        "They have visited the cancellation page twice in the last week. Immediate intervention is required."
-    ],
-    offer: [
-        "I recommend the 'Loyalty Saver' package: 20% off for 12 months with a contract renewal.",
-        "Consider offering a free speed upgrade to Fibre 500. It has high acceptance among similar profiles.",
-        "A ₹50 bill credit is often effective for customers with unresolved support tickets."
-    ],
-    general: [
-        "Customer retention is cheaper than acquisition. Focus on building value through personalized interactions.",
-        "Key retention drivers: Service Quality, Price Perception, and Customer Support experience.",
-        "Try to engage them with a personalized check-in call to understand their current needs."
-    ]
-};
-
-function getMockResponse(prompt: string): string {
-    const lower = prompt.toLowerCase();
-
-    // Insight/Explanation specific structure
-    const isInsight = lower.includes("insight") || lower.includes("retention expert");
-    const isExplanation = lower.includes("business owner");
-
-    if (isInsight) {
-        return `**Mock AI Insight:**\n\n1. **Why Churn:** ${MOCK_INSIGHTS[Math.floor(Math.random() * MOCK_INSIGHTS.length)]}\n2. **Action:** ${MOCK_ACTIONS[Math.floor(Math.random() * MOCK_ACTIONS.length)]}`;
-    }
-
-    if (isExplanation) {
-        return `**The Situation:** This customer is at risk due to recent service issues.\n\n**Why They Might Leave:**\n- Competitor pricing is lower.\n- Unresolved technical support tickets.\n\n**What We Can Do:**\n- Offer a loyalty discount.\n- Prioritize their next support ticket.`;
-    }
-
-    // Chatbot conversational mock
-    if (lower.includes("risk") || lower.includes("churn") || lower.includes("why")) {
-        return `(Offline Mode) **Analysis:**\n${MOCK_REPLIES.risk[Math.floor(Math.random() * MOCK_REPLIES.risk.length)]}\n\n**Suggestion:** Check their contract end date.`;
-    }
-
-    if (lower.includes("offer") || lower.includes("discount") || lower.includes("price") || lower.includes("cost")) {
-        return `(Offline Mode) **Recommendation:**\n${MOCK_REPLIES.offer[Math.floor(Math.random() * MOCK_REPLIES.offer.length)]}`;
-    }
-
-    return `(Offline Mode) ${MOCK_REPLIES.general[Math.floor(Math.random() * MOCK_REPLIES.general.length)]}`;
+// Explicit unavailable response; never fabricate customer facts.
+function getMockResponse(_prompt: string): string {
+    return "AI analysis is unavailable. Use verified ML predictions and SHAP explanations.";
 }
 
 export async function getAIInsight(customerData: any, prediction: any) {
@@ -260,7 +205,7 @@ Keep it short and conversational.
         }
     }
 
-    console.warn("All AI services failed, returning mock insight.");
+    console.warn("All AI services failed, returning unavailable status.");
     return getMockResponse("insight");
 }
 
@@ -299,7 +244,7 @@ Keep it under 100 words.
         try {
             console.log("Calling Gemini API for detailed explanation...");
             const genAI = getGemini();
-            const model = genAI!.getGenerativeModel({ model: "gemini-4-hydrogen" });
+            const model = genAI!.getGenerativeModel({ model: process.env.GEMINI_MODEL || "gemini-flash-latest" });
             const result = await model.generateContent(prompt);
             return result.response.text();
         } catch (e: any) {
@@ -313,7 +258,7 @@ Keep it under 100 words.
             console.log("Calling OpenAI API for detailed explanation...");
             const openai = getOpenAI();
             const response = await openai!.chat.completions.create({
-                model: "gpt-6-luna",
+                model: process.env.OPENAI_MODEL || "gpt-4o-mini",
                 messages: [{ role: "user", content: prompt }],
                 max_tokens: 300
             });
@@ -323,7 +268,7 @@ Keep it under 100 words.
         }
     }
 
-    console.warn("All AI services failed during detailed explanation, using mock");
+    console.warn("All AI services failed during detailed explanation, returning unavailable status");
     return getMockResponse("explaining to a business owner");
 }
 
@@ -335,7 +280,7 @@ export async function generateContent(prompt: string, systemPrompt?: string): Pr
         try {
             console.log("Calling Gemini API for content...");
             const genAI = getGemini();
-            const model = genAI!.getGenerativeModel({ model: "gemini-4-hydrogen" });
+            const model = genAI!.getGenerativeModel({ model: process.env.GEMINI_MODEL || "gemini-flash-latest" });
             const result = await model.generateContent(fullPrompt);
             return result.response.text();
         } catch (e: any) {
@@ -349,7 +294,7 @@ export async function generateContent(prompt: string, systemPrompt?: string): Pr
             console.log("Calling OpenAI API for content...");
             const openai = getOpenAI();
             const response = await openai!.chat.completions.create({
-                model: "gpt-6-luna",
+                model: process.env.OPENAI_MODEL || "gpt-4o-mini",
                 messages: [
                     ...(systemPrompt ? [{ role: "system" as const, content: systemPrompt }] : []),
                     { role: "user" as const, content: prompt }
@@ -363,7 +308,7 @@ export async function generateContent(prompt: string, systemPrompt?: string): Pr
     }
 
     // If we reach here, both failed or neither were available
-    console.error("Content generation failed (All providers), using mock fallback.");
+    console.error("Content generation failed (All providers), returning unavailable status.");
 
     // Fallback Mock for chat
     return getMockResponse(prompt);
