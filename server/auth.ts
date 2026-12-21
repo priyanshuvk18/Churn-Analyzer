@@ -2,14 +2,22 @@ import passport from "passport";
 import { Strategy as LocalStrategy } from "passport-local";
 import { Express } from "express";
 import session from "express-session";
-import createMemoryStore from "memorystore";
 import { scrypt, randomBytes, timingSafeEqual } from "crypto";
 import { promisify } from "util";
 import { storage } from "./storage";
-import { User } from "@shared/schema";
+import { getDb } from "./db";
+import { MySQLSessionStore } from "./sessionStore";
+import { resolveCookieOptions, resolveSessionMaxAge } from "./config";
 
 const scryptAsync = promisify(scrypt);
-const MemoryStore = createMemoryStore(session);
+let activeSessionStore: MySQLSessionStore | null = null;
+
+export function closeSessionStore() {
+    if (activeSessionStore) {
+        activeSessionStore.close();
+        activeSessionStore = null;
+    }
+}
 
 import rateLimit from "express-rate-limit";
 
@@ -37,29 +45,37 @@ async function comparePasswords(supplied: string, stored: string) {
 }
 
 export function setupAuth(app: Express) {
+    const isProd = process.env.NODE_ENV === "production";
     const sessionSecret = process.env.SESSION_SECRET;
     if (!sessionSecret || sessionSecret.length < 32) {
-        if (app.get("env") === "production") {
+        if (isProd) {
             throw new Error("SESSION_SECRET must be set to a string of at least 32 characters in production");
         }
         console.warn("WARNING: SESSION_SECRET is not set. Using an insecure development fallback secret.");
     }
+
+    const cookieOptions = resolveCookieOptions(process.env);
+    const maxAge = resolveSessionMaxAge(process.env);
+
+    // Use persistent MySQL-backed session store in both production and development
+    // (never relies on MemoryStore in production).
+    activeSessionStore = new MySQLSessionStore({
+        getPool: getDb,
+        tableName: "sessions",
+        defaultTtlMs: maxAge,
+    });
+
     const sessionSettings: session.SessionOptions = {
+        name: "connect.sid",
         secret: sessionSecret || "churn-analyzer-dev-secret-change-me",
         resave: false,
         saveUninitialized: false,
-        store: new MemoryStore({
-            checkPeriod: 86400000,
-        }),
-        cookie: {
-            secure: app.get("env") === "production",
-            httpOnly: true, // Prevents client-side JS from reading the cookie
-            sameSite: "lax", // Protects against CSRF
-            maxAge: 24 * 60 * 60 * 1000 // 24 hours
-        },
+        proxy: isProd,
+        store: activeSessionStore,
+        cookie: cookieOptions,
     };
 
-    if (app.get("env") === "production") {
+    if (isProd) {
         app.set("trust proxy", 1);
     }
 
@@ -143,7 +159,12 @@ export function setupAuth(app: Express) {
             if (err) return next(err);
             req.session.destroy((err) => {
                 if (err) return next(err);
-                res.clearCookie("connect.sid");
+                res.clearCookie("connect.sid", {
+                    path: cookieOptions.path || "/",
+                    httpOnly: cookieOptions.httpOnly,
+                    secure: cookieOptions.secure,
+                    sameSite: cookieOptions.sameSite,
+                });
                 res.sendStatus(200);
             });
         });

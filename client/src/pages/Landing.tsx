@@ -69,12 +69,12 @@ export default function Landing() {
               Stop losing revenue to silent departures. Our AI identifies at-risk accounts with 94.2% accuracy.
             </motion.p>
             <motion.div variants={item} className="flex flex-col sm:flex-row gap-5">
-              <a href="/api/login">
+              <Link href="/auth">
                 <Button size="lg" className="text-lg px-10 h-16 font-bold shadow-2xl shadow-primary/30 transition-all hover:scale-105 active:scale-95">
                   Start Analyzing Free
                   <ArrowRight className="ml-2 h-5 w-5" />
                 </Button>
-              </a>
+              </Link>
             </motion.div>
             <motion.div variants={item} className="flex items-center gap-8 text-sm text-muted-foreground/80 font-semibold uppercase tracking-wider">
               <div className="flex items-center gap-2">

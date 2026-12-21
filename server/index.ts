@@ -4,13 +4,34 @@ import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { createServer } from "http";
 import fs from "fs";
+import path from "path";
 import helmet from "helmet";
 import cors from "cors";
 import rateLimit from "express-rate-limit";
 import { connectDB, closeDB } from "./db";
+import { closeSessionStore } from "./auth";
+import { createCorsOriginHandler, resolveAppOriginSummary } from "./config";
 
 const app = express();
 const httpServer = createServer(app);
+const isProd = process.env.NODE_ENV === "production";
+
+if (isProd) {
+  // Railway / reverse proxies terminate TLS and forward client IP via X-Forwarded-For.
+  // Must be set before rate limiting and session middleware.
+  app.set("trust proxy", 1);
+}
+
+const originConfig = resolveAppOriginSummary(process.env);
+if (isProd && originConfig.origins.length === 0) {
+  console.warn(
+    "WARNING: Neither APP_ORIGIN nor APP_URL is configured in production. Cross-origin browser requests will be blocked by CORS.",
+  );
+} else if (isProd) {
+  console.log(
+    `[CORS] Allowing origin(s) from ${originConfig.source}: ${originConfig.origins.join(", ")}`,
+  );
+}
 
 declare module "http" {
   interface IncomingMessage {
@@ -23,31 +44,32 @@ app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"], // unsafe-eval needed for Vite dev in some cases
+      scriptSrc: ["'self'", "'unsafe-inline'", ...(isProd ? [] : ["'unsafe-eval'"])],
       styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
       imgSrc: ["'self'", "data:", "blob:", "https://images.unsplash.com", "https://assets.aceternity.com"],
-      connectSrc: ["'self'", "ws:", "wss:"], // WebSockets for dev
+      connectSrc: ["'self'", "ws:", "wss:", ...originConfig.origins],
       fontSrc: ["'self'", "https://fonts.gstatic.com"],
       objectSrc: ["'none'"],
-      upgradeInsecureRequests: [],
+      upgradeInsecureRequests: isProd ? [] : null,
     },
   },
   crossOriginEmbedderPolicy: false,
 }));
 
 app.use(cors({
-  origin: process.env.NODE_ENV === "production" ? process.env.APP_ORIGIN : true, // explicit origin in prod, reflect origin in dev
-  methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+  origin: createCorsOriginHandler(originConfig.origins, isProd),
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization"],
   credentials: true,
 }));
 
-// Rate Limiting
+// Rate Limiting (skip health checks so orchestrator probes are never throttled)
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 1000, // Limit each IP to 1000 requests per windowMs
   standardHeaders: true,
   legacyHeaders: false,
+  skip: (req) => req.path === "/api/health",
   message: "Too many requests from this IP, please try again later."
 });
 
@@ -90,8 +112,9 @@ app.use((req, res, next) => {
     const duration = Date.now() - start;
     if (path.startsWith("/api")) {
       let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
-      if (capturedJsonResponse) {
-        logLine += ` :: ${JSON.stringify(capturedJsonResponse)}`;
+      if (capturedJsonResponse && !path.startsWith("/api/auth")) {
+        const serialized = JSON.stringify(capturedJsonResponse);
+        logLine += ` :: ${serialized.length > 300 ? `${serialized.slice(0, 300)}...` : serialized}`;
       }
 
       log(logLine);
@@ -124,7 +147,15 @@ app.use((req, res, next) => {
   });
 
   if (process.env.NODE_ENV === "production") {
-    serveStatic(app);
+    const publicDir = path.resolve(__dirname, "public");
+    if (fs.existsSync(publicDir)) {
+      serveStatic(app);
+    } else {
+      log("Static frontend directory not found; running in API-only mode.");
+      app.get("/", (_req, res) => {
+        res.json({ service: "churn-analyzer-api", status: "ok", health: "/api/health" });
+      });
+    }
   } else {
     const { setupVite } = await import("./vite");
     await setupVite(httpServer, app);
@@ -142,15 +173,28 @@ app.use((req, res, next) => {
   );
 })();
 
-// Graceful shutdown: close DB connection and server on exit
+// Graceful shutdown: stop accepting requests, close session timer and DB pool
+let isShuttingDown = false;
 async function shutdown(signal: string) {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+
   log(`Received ${signal}, shutting down...`);
-  await closeDB();
-  httpServer.close(() => {
-    process.exit(0);
+  const forceExitTimer = setTimeout(() => {
+    log("Forced exit after shutdown timeout");
+    process.exit(1);
+  }, 10000);
+  forceExitTimer.unref();
+
+  await new Promise<void>((resolve) => {
+    httpServer.close(() => resolve());
   });
-  setTimeout(() => process.exit(1), 5000).unref();
+
+  closeSessionStore();
+  await closeDB();
+  clearTimeout(forceExitTimer);
+  process.exit(0);
 }
 
-process.on("SIGINT", () => shutdown("SIGINT"));
-process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => { void shutdown("SIGINT"); });
+process.on("SIGTERM", () => { void shutdown("SIGTERM"); });

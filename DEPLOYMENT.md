@@ -1,538 +1,286 @@
-# 🚀 Cloud Deployment Guide
+# Churn Analyzer — Split Deployment Guide
 
-Complete guide for deploying the Churn Analyzer application to various cloud platforms.
-
----
-
-## 📋 Table of Contents
-
-1. [Prerequisites](#prerequisites)
-2. [Quick Start with Docker](#quick-start-with-docker)
-3. [Environment Configuration](#environment-configuration)
-4. [Docker Deployment](#docker-deployment)
-5. [Cloud Platform Guides](#cloud-platform-guides)
-6. [Production Checklist](#production-checklist)
-7. [Monitoring & Maintenance](#monitoring--maintenance)
-8. [Troubleshooting](#troubleshooting)
+Deploy the React + Vite frontend on **Vercel**, the Node.js + Express backend (with integrated Python 3.12 ML inference and SHAP explainability) on **Railway**, and **MySQL 8+** externally.
 
 ---
 
-## Prerequisites
+## Architecture Overview
 
-### Required Software
-- Docker 20.10+ and Docker Compose 2.0+
-- Node.js 20+ (for local development)
-- MySQL 8+ database (local or managed service)
+```text
+┌─────────────────────────┐        HTTPS + CORS         ┌─────────────────────────────┐
+│   Vercel (Frontend)     │   (credentials: include)    │   Railway (Backend API)     │
+│   React + Vite SPA      │ ──────────────────────────► │   Node.js 20 + Express      │
+│   Output: dist/public   │                             │   Dockerfile (Python 3.12)  │
+└─────────────────────────┘                             └──────────┬──────────┬───────┘
+                                                                   │          │
+                                             MySQL + TLS           │          │ subprocess stdin/stdout
+                                             (users, customers,    │          ▼
+                                              models, sessions)    │  ┌───────────────────────┐
+                                                                   │  │ Python 3.12 ML Engine │
+                                                                   │  │ XGBoost v2 + SHAP     │
+                                                                   │  └───────────────────────┘
+                                                                   ▼
+                                                        ┌─────────────────────┐
+                                                        │ Managed MySQL 8+    │
+                                                        │ (Railway/Aiven/     │
+                                                        │  TiDB/RDS/DO)       │
+                                                        └─────────────────────┘
+```
 
-### Required Accounts
-- OpenAI API account (for AI features)
-- Cloud provider account (AWS/Azure/GCP/DigitalOcean)
-- Domain name (optional, for production)
+- **Frontend (`client/`)**: Built solely by Vite into `dist/public` (`vercel.json`). All requests go through `client/src/lib/api.ts` (`apiUrl()`) using `VITE_API_URL` and `credentials: "include"`.
+- **Backend (`server/`)**: Built with `script/build.ts` into `dist/index.cjs` and containerized by `Dockerfile` alongside Python 3.12 + pinned runtime ML wheels (`server/ml/requirements.runtime.txt`).
+- **Sessions**: Stored persistently in the MySQL `sessions` table via `server/sessionStore.ts` (`MySQLSessionStore`). `MemoryStore` is **not** used in production.
+- **Cross-site cookies**: Production defaults to `HttpOnly; Secure; SameSite=None` so Vercel ↔ Railway requests authenticate reliably over HTTPS.
 
 ---
 
-## Quick Start with Docker
+## Important Pre-Deployment Check (SHAP Dataset)
 
-### 1. Clone and Configure
+> **Action required before deploying to Railway from GitHub:**
+> `server/ml/pipeline/explainability.py` loads `server/ml/data/processed/telco_churn_clean.csv` at runtime to construct the SHAP background sample and category mappings for `/api/predict`.
+> Currently `.gitignore` ignores `/server/ml/data/processed/*.csv`, so **a fresh Git clone on Railway will NOT contain this file** unless you either:
+> 1. Track only that processed file in Git:
+>    ```bash
+>    git add -f server/ml/data/processed/telco_churn_clean.csv
+>    ```
+>    *(or add `!/server/ml/data/processed/telco_churn_clean.csv` to `.gitignore`)*, **or**
+> 2. Mount a Railway Volume containing `telco_churn_clean.csv` at `/app/server/ml/data/processed/telco_churn_clean.csv`.
+>
+> You can verify its presence at runtime via `GET /api/health` → `ml.explainabilityDatasetReady`.
 
-```bash
-# Clone the repository
-git clone <your-repo-url>
-cd Churn-Analyzer
-
-# Copy environment template
-cp .env.example .env
-
-# Edit .env with your values
-nano .env  # or use your preferred editor
-```
-
-### 2. Set Required Environment Variables
-
-```bash
-# Minimum required in .env (create the database in MySQL first):
-DATABASE_URL=mysql://USER:PASSWORD@HOST:3306/churn_analyzer
-OPENAI_API_KEY=sk-your-openai-api-key-here
-SESSION_SECRET=your-super-secret-32-character-minimum-key
-```
-
-### 3. Start with Docker Compose
-
-```bash
-# Build and start all services
-docker-compose up -d
-
-# View logs
-docker-compose logs -f
-
-# Check status
-docker-compose ps
-```
-
-### 4. Access the Application
-
-```
-🌐 Application: http://localhost:5000
-📊 Health Check: http://localhost:5000/api/health
-🗄️ Database: localhost:3306
-```
-
-### 5. Stop Services
-
-```bash
-# Stop all services
-docker-compose down
-
-# Stop and remove volumes (⚠️ deletes data!)
-docker-compose down -v
-```
+The trained model artifact (`server/ml/artifacts/churn_model_v2.joblib`) and evaluation report (`server/ml/reports/final_evaluation_report.json`) are already tracked in Git and verified during Docker build.
 
 ---
 
-## Environment Configuration
+## 1. External MySQL Database Setup
 
-### Critical Variables
+Create a MySQL 8+ database using any managed provider (Railway MySQL plugin, Aiven, DigitalOcean Managed MySQL, AWS RDS, or TiDB Cloud).
+
+1. Create a database named `churn_analyzer` (or use your provider's default database name).
+2. Copy the connection URI in standard format:
+   ```text
+   mysql://USER:PASSWORD@HOST:PORT/DATABASE
+   ```
+   URL-encode any special characters (`@`, `:`, `/`, `#`, `%`) in `USER` or `PASSWORD`.
+3. Tables are created automatically on backend startup (`connectDB()` in `server/db.ts`):
+   - `users`
+   - `customers`
+   - `models`
+   - `sessions` (persistent Express session store)
+4. **TLS / SSL**:
+   - If your MySQL provider requires TLS without a custom CA file, set `MYSQL_SSL=true` on Railway.
+   - If your provider supplies a CA certificate, set `MYSQL_SSL_CA` to either the certificate file path or the inline PEM string.
+   - Leave `MYSQL_SSL_REJECT_UNAUTHORIZED=true` (default) unless your provider specifically uses a self-signed certificate.
+
+---
+
+## 2. Railway Backend Deployment
+
+The repository includes a multi-stage `Dockerfile` (Node.js 20 + Python 3.12) and `railway.json`.
+
+### Option A: Deploy from GitHub (Recommended)
+
+1. Push your repository to GitHub (make sure `telco_churn_clean.csv` is available as noted above).
+2. Go to [Railway](https://railway.app) → **New Project** → **Deploy from GitHub repo**.
+3. Select this repository. Railway detects `railway.json` and builds using `Dockerfile`.
+4. Open the service **Variables** tab and set all **Railway** variables listed in Section 4 below.
+   - **Important:** Do **not** hardcode `PORT` unless needed; Railway injects `PORT` dynamically and the backend listens on `0.0.0.0:${PORT}`.
+5. Wait for the build and health check (`/api/health`) to turn green.
+6. Generate/copy your public Railway backend domain:
+   ```text
+   https://YOUR-RAILWAY-BACKEND-URL
+   ```
+   *(no trailing slash)*
+
+### Option B: Deploy via Railway CLI
 
 ```bash
-# Database (REQUIRED; create the database in MySQL first)
-DATABASE_URL=mysql://USER:PASSWORD@HOST:3306/churn_analyzer
-
-# OpenAI API (REQUIRED for AI features)
-OPENAI_API_KEY=sk-your-api-key
-
-# Session Secret (REQUIRED for security)
-SESSION_SECRET=minimum-32-character-random-string
-
-# Application
-PORT=5000
-NODE_ENV=production
-APP_URL=https://yourdomain.com
+npm install -g @railway/cli
+railway login
+railway init
+railway up
 ```
 
-### Optional Enhancements
+Then configure variables via the Railway dashboard or `railway variables set KEY=VALUE` (never commit real secrets).
+
+### What the Dockerfile Verifies at Build Time
+
+1. Builds the frontend (`dist/public`) and Express bundle (`dist/index.cjs`).
+2. Installs **only** minimal pinned Python 3.12 runtime dependencies from `server/ml/requirements.runtime.txt` (`scikit-learn==1.10.0`, `xgboost==3.4.1`, `shap==0.54.1`, `pandas==3.1.2`, `numpy==2.5.5`, `joblib==1.6.0`, `scipy==1.18.1`).
+3. Installs `libgomp1` (required by XGBoost), `libstdc++6`, `ca-certificates`, and `dumb-init` (clean `SIGTERM`/`SIGINT` graceful shutdown).
+4. Runs a build-time integrity check calling `load_model_bundle()` to verify SHA-256 checksum, pipeline version (`2.0.0`), threshold (`0.13`), and exact `scikit-learn` version (`1.10.0`).
+5. Runs as non-root user `nodejs`.
+
+---
+
+## 3. Vercel Frontend Deployment
+
+The repository includes `vercel.json` configured specifically to build **only** the React + Vite frontend (`dist/public`) with SPA routing rewrites.
+
+1. Go to [Vercel](https://vercel.com) → **Add New…** → **Project**.
+2. Import this GitHub repository.
+3. Verify build settings (auto-loaded from `vercel.json`):
+   - **Framework Preset:** `Vite`
+   - **Install Command:** `npm ci`
+   - **Build Command:** `npx vite build`
+   - **Output Directory:** `dist/public`
+4. Open **Settings → Environment Variables** and add:
+   ```env
+   VITE_API_URL=https://YOUR-RAILWAY-BACKEND-URL
+   ```
+   *(No trailing slash. Apply to **Production** and **Preview** if desired.)*
+5. Click **Deploy**.
+6. Copy your Vercel production URL (e.g. `https://your-app.vercel.app`) and set it as `APP_ORIGIN` on Railway (no trailing slash).
+7. **Trigger a Railway redeploy** after updating `APP_ORIGIN` so CORS picks up the new frontend origin.
+
+> Note: `VITE_API_URL` is baked into the frontend bundle at **build time** by Vite. Whenever you change `VITE_API_URL` in Vercel, trigger a fresh Vercel redeployment.
+
+---
+
+## 4. Environment Variables Reference
+
+### Vercel (Frontend)
+
+| Variable | Required | Example | Purpose |
+| --- | --- | --- | --- |
+| `VITE_API_URL` | **Yes (prod)** | `https://YOUR-RAILWAY-BACKEND-URL` | Base URL for all frontend API requests. Leave empty in local dev to use relative `/api/...` paths. |
+
+### Railway (Backend)
+
+| Variable | Required | Example | Purpose |
+| --- | --- | --- | --- |
+| `NODE_ENV` | **Yes** | `production` | Enables strict CORS, secure cookies, `trust proxy`, and secret length validation. |
+| `PORT` | Auto | *(injected by Railway)* | Dynamic listening port (defaults to `5000` locally). |
+| `DATABASE_URL` | **Yes** | `mysql://USER:PASS@HOST:3306/churn_analyzer` | External MySQL 8+ connection URI. |
+| `SESSION_SECRET` | **Yes** | *(32+ random chars)* | Express session signing secret. Generate with `openssl rand -base64 32`. |
+| `APP_ORIGIN` | **Yes** | `https://your-app.vercel.app` | Exact allowed CORS frontend origin(s), comma-separated. Wildcard `*` is rejected in production. Falls back to `APP_URL` only if unset. |
+| `APP_URL` | No | `https://your-app.vercel.app` | Legacy fallback alias if `APP_ORIGIN` is not set. Prefer `APP_ORIGIN`. |
+| `SESSION_MAX_AGE` | No | `86400000` | Session duration in ms (default: 24h). |
+| `COOKIE_SAMESITE` | No | `none` | Defaults to `none` in production (required for Vercel ↔ Railway cross-site auth) and `lax` in dev. |
+| `COOKIE_SECURE` | No | `true` | Defaults to `true` in production and `false` in dev. Cannot be `false` when `COOKIE_SAMESITE=none` in production. |
+| `MYSQL_SSL` | No | `true` | Enable TLS to managed MySQL without a custom CA file. |
+| `MYSQL_SSL_CA` | No | `/path/to/ca.pem` or PEM text | Optional CA certificate for MySQL TLS. |
+| `MYSQL_SSL_REJECT_UNAUTHORIZED` | No | `true` | Set `false` only if using a trusted self-signed certificate. |
+| `PYTHON_EXECUTABLE` | No | `python3` | Pre-set in Dockerfile. Override only in custom non-Docker hosts. |
+| `GEMINI_API_KEY` | No | `your-key` | Optional Google Gemini key for chatbot/insights. |
+| `GEMINI_MODEL` | No | `gemini-2.5-flash-lite` | Optional Gemini model override. |
+| `OPENAI_API_KEY` | No | `sk-...` | Optional OpenAI key for chatbot/insights. |
+| `OPENAI_MODEL` | No | `gpt-4o-mini` | Optional OpenAI model override. |
+| `OPENAI_ENABLED` | No | `true` | Set `false` to disable OpenAI fallback. |
+| `AUTO_SEED` | No | `false` | Demo user/data seeding is disabled in production by default. |
+| `DEMO_USERNAME` | No | `demo` | Used only when `AUTO_SEED=true`. |
+| `DEMO_PASSWORD` | No | *(strong password)* | Used only when `AUTO_SEED=true`. |
+
+Generate a strong `SESSION_SECRET`:
 
 ```bash
-# Auto-Apply Threshold
-AUTO_APPLY_CONFIDENCE_THRESHOLD=0.85
-
-# Email (for retention campaigns)
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=587
-SMTP_USER=your-email@gmail.com
-SMTP_PASSWORD=your-app-password
-EMAIL_FROM=Churn Analyzer <noreply@yourdomain.com>
-
-# Logging
-LOG_LEVEL=info
-
-# Feature Flags
-ENABLE_AI_CHATBOT=true
-ENABLE_AB_TESTING=true
-ENABLE_EMAIL_CAMPAIGNS=true
-```
-
-### Generating Secure Secrets
-
-```bash
-# Generate SESSION_SECRET (Linux/Mac)
+# Linux / macOS
 openssl rand -base64 32
 
-# Generate SESSION_SECRET (Windows PowerShell)
+# Windows PowerShell
 [Convert]::ToBase64String((1..32 | ForEach-Object { Get-Random -Maximum 256 }))
 ```
 
 ---
 
-## Docker Deployment
+## 5. Authentication & Cookie Behavior
 
-### Build Production Image
-
-```bash
-# Build the image
-docker build -t churn-analyzer:latest .
-
-# Tag for registry
-docker tag churn-analyzer:latest yourusername/churn-analyzer:latest
-
-# Push to Docker Hub
-docker push yourusername/churn-analyzer:latest
-```
-
-### Run with Docker (without compose)
-
-```bash
-# Create network
-docker network create churn-network
-
-# Run Application
-docker run -d \
-  --name churn-app \
-  --network churn-network \
-  -p 5000:5000 \
-  -e DATABASE_URL=mysql://USER:PASSWORD@HOST:3306/churn_analyzer \
-  -e OPENAI_API_KEY=your-api-key \
-  -e SESSION_SECRET=your-secret \
-  -e NODE_ENV=production \
-  churn-analyzer:latest
-```
+- **Split domain (default)**: `https://your-app.vercel.app` ↔ `https://your-api.up.railway.app`
+  - Different registrable domains (`.vercel.app` vs `.up.railway.app`), so requests are **cross-site**.
+  - Express sets `trust proxy = 1`, `proxy: true` on `express-session`, and `HttpOnly; Secure; SameSite=None; Path=/`.
+  - Every frontend `fetch()` sends `credentials: "include"`.
+  - Logout calls `res.clearCookie("connect.sid", ...)` with matching cookie attributes so browsers properly remove the cookie.
+- **Same custom domain (optional)**: e.g. `https://app.example.com` and `https://api.example.com`
+  - You can optionally set `COOKIE_SAMESITE=lax` while keeping `COOKIE_SECURE=true`.
+- **Local development**:
+  - `NODE_ENV=development` (or unset), `VITE_API_URL` unset.
+  - Cookies default to `HttpOnly; SameSite=Lax; Secure=false`.
+  - CORS reflects the request origin.
 
 ---
 
-## Cloud Platform Guides
+## 6. Verification Checklist
 
-### AWS (Elastic Beanstalk)
+### 1. Health Check (Railway)
 
 ```bash
-# Install EB CLI
-pip install awsebcli
-
-# Initialize
-eb init -p docker churn-analyzer
-
-# Create environment
-eb create churn-analyzer-prod
-
-# Set environment variables
-eb setenv \
-  DATABASE_URL=mysql://USER:PASSWORD@HOST:3306/churn_analyzer \
-  OPENAI_API_KEY=sk-... \
-  SESSION_SECRET=...
-
-# Deploy
-eb deploy
-
-# Open application
-eb open
+curl -i https://YOUR-RAILWAY-BACKEND-URL/api/health
 ```
 
-### AWS (ECS Fargate)
+Expected `200 OK`:
 
-1. **Create ECR Repository**
-```bash
-aws ecr create-repository --repository-name churn-analyzer
-```
-
-2. **Push Image**
-```bash
-# Login
-aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin <account-id>.dkr.ecr.us-east-1.amazonaws.com
-
-# Tag and push
-docker tag churn-analyzer:latest <account-id>.dkr.ecr.us-east-1.amazonaws.com/churn-analyzer:latest
-docker push <account-id>.dkr.ecr.us-east-1.amazonaws.com/churn-analyzer:latest
-```
-
-3. **Create Task Definition** (use AWS Console or CLI)
-4. **Create Service** with Load Balancer
-5. **Configure a managed MySQL database** and set its connection URL as `DATABASE_URL`
-
-### Azure (Container Instances)
-
-```bash
-# Login
-az login
-
-# Create resource group
-az group create --name churn-analyzer-rg --location eastus
-
-# Create container registry
-az acr create --resource-group churn-analyzer-rg --name churnanalyzer --sku Basic
-
-# Push image
-az acr build --registry churnanalyzer --image churn-analyzer:latest .
-
-# Deploy
-az container create \
-  --resource-group churn-analyzer-rg \
-  --name churn-analyzer \
-  --image churnanalyzer.azurecr.io/churn-analyzer:latest \
-  --dns-name-label churn-analyzer \
-  --ports 5000 \
-  --environment-variables \
-    DATABASE_URL='mysql://USER:PASSWORD@HOST:3306/churn_analyzer' \
-    OPENAI_API_KEY='sk-...' \
-    SESSION_SECRET='...' \
-    NODE_ENV=production
-```
-
-    URL-encode special characters in the database username and password. For containers, `HOST` must be reachable from the application container; `localhost` refers to the container itself.
-
-### Google Cloud (Cloud Run)
-
-```bash
-# Set project
-gcloud config set project your-project-id
-
-# Build and push
-gcloud builds submit --tag gcr.io/your-project-id/churn-analyzer
-
-# Deploy
-gcloud run deploy churn-analyzer \
-  --image gcr.io/your-project-id/churn-analyzer \
-  --platform managed \
-  --region us-central1 \
-  --allow-unauthenticated \
-  --set-env-vars DATABASE_URL=mysql://USER:PASSWORD@HOST:3306/churn_analyzer,OPENAI_API_KEY=sk-...,SESSION_SECRET=...
-```
-
-### DigitalOcean (App Platform)
-
-1. **Fork repository** to GitHub
-2. **Create new App** in DigitalOcean
-3. **Connect GitHub repository**
-4. **Configure**: Dockerfile deployment
-5. **Configure a managed MySQL database** and set its connection URL as `DATABASE_URL`
-6. **Set environment variables**
-7. **Deploy**
-
-### Railway
-
-```bash
-# Install Railway CLI
-npm install -g @railway/cli
-
-# Login
-railway login
-
-# Initialize project
-railway init
-
-# Add persistent volume or storage mount (via Railway dashboard)
-
-# Set environment variables
-railway variables set OPENAI_API_KEY=sk-...
-railway variables set SESSION_SECRET=...
-
-# Deploy
-railway up
-```
-
----
-
-## Production Checklist
-
-### Security
-
-- ✅ Use strong `SESSION_SECRET` (32+ characters)
-- ✅ Enable HTTPS (SSL/TLS certificate)
-- ✅ Set `NODE_ENV=production`
-- ✅ Configure CORS properly
-- ✅ Use environment variables (never hardcode secrets)
-- ✅ Enable rate limiting
-- ✅ Use non-root Docker user (included in Dockerfile)
-- ✅ Keep dependencies updated
-
-### Database
-
-- ✅ Use managed database service (RDS, Cloud SQL, etc.)
-- ✅ Enable automated backups
-- ✅ Use connection pooling
-- ✅ Set up read replicas (for high traffic)
-- ✅ Monitor database performance
-- ✅ Enable SSL connections
-
-### Monitoring
-
-- ✅ Set up health check monitoring
-- ✅ Configure log aggregation (CloudWatch, Stackdriver)
-- ✅ Set up alerts for errors
-- ✅ Monitor API response times
-- ✅ Track database query performance
-- ✅ Monitor OpenAI API usage
-
-### Performance
-
-- ✅ Enable caching (Redis recommended)
-- ✅ Use CDN for static assets
-- ✅ Configure auto-scaling
-- ✅ Optimize database queries
-- ✅ Enable gzip compression
-- ✅ Set proper cache headers
-
-### Backup & Recovery
-
-- ✅ Daily database backups
-- ✅ Test restore procedures
-- ✅ Backup uploaded files
-- ✅ Document recovery process
-- ✅ Version control all code
-
----
-
-## Monitoring & Maintenance
-
-### Health Checks
-
-```bash
-# Application health
-curl http://your-domain.com/api/health
-
-# Expected response:
+```json
 {
   "status": "healthy",
-  "timestamp": "2024-01-15T12:00:00.000Z",
-  "uptime": 86400,
+  "timestamp": "...",
+  "uptime": 12.34,
   "database": "connected",
+  "ml": {
+    "modelArtifactReady": true,
+    "evaluationReportReady": true,
+    "explainabilityDatasetReady": true
+  },
   "environment": "production",
   "version": "1.0.0"
 }
 ```
 
-### View Logs
+### 2. CORS Preflight Check
 
 ```bash
-# Docker Compose
-docker-compose logs -f app
-
-# Docker
-docker logs -f churn-app
-
-# Kubernetes
-kubectl logs -f deployment/churn-analyzer
-
-# AWS ECS
-aws logs tail /ecs/churn-analyzer --follow
+curl -i -X OPTIONS https://YOUR-RAILWAY-BACKEND-URL/api/auth/login \
+  -H "Origin: https://YOUR-VERCEL-FRONTEND.vercel.app" \
+  -H "Access-Control-Request-Method: POST" \
+  -H "Access-Control-Request-Headers: Content-Type"
 ```
 
-### Database Maintenance
+Confirm response includes:
+- `Access-Control-Allow-Origin: https://YOUR-VERCEL-FRONTEND.vercel.app`
+- `Access-Control-Allow-Credentials: true`
 
-```bash
-# Back up database
-mysqldump -h HOST -P 3306 -u USER -p churn_analyzer > backup.sql
+Requests from any other origin must **not** receive `Access-Control-Allow-Origin`.
 
-# Restore database
-mysql -h HOST -P 3306 -u USER -p churn_analyzer < backup.sql
+### 3. End-to-End Frontend Flow
 
-# Connect to database
-mysql -h HOST -P 3306 -u USER -p churn_analyzer
-```
-
-### Update Application
-
-```bash
-# Docker Compose
-git pull
-docker-compose build
-docker-compose up -d
-
-# Kubernetes
-kubectl set image deployment/churn-analyzer app=churn-analyzer:v2
-```
+1. Open `https://YOUR-VERCEL-FRONTEND.vercel.app`.
+2. Navigate directly to `/auth` and refresh the page (verifies Vercel SPA rewrite).
+3. Register or log in → confirm `/api/auth/user` returns the user after page refresh (verifies MySQL persistent session + `SameSite=None; Secure` cookie).
+4. Submit a customer prediction on `/predict` → confirm XGBoost prediction and SHAP feature contributions render.
+5. Visit `/data`, `/retention-analytics`, and the retention chatbot → confirm requests succeed against Railway with credentials.
+6. Log out → confirm cookie is cleared and `/api/auth/user` returns `null`.
 
 ---
 
-## Troubleshooting
+## 7. Troubleshooting
 
-### Application Won't Start
-
-```bash
-# Check logs
-docker-compose logs app
-
-# Common issues:
-# 1. Missing environment variables
-# 2. Database connection failed
-# 3. Port already in use
-
-# Verify DATABASE_URL format
-mysql://USER:PASSWORD@HOST:3306/churn_analyzer
-```
-
-### Database Connection Errors
-
-```bash
-# Test database connection
-mysql -h HOST -P 3306 -u USER -p -e "SELECT 1;"
-
-# Check if application tables were created
-mysql -h HOST -P 3306 -u USER -p churn_analyzer -e "SHOW TABLES;"
-
-# Recreate database
-docker-compose down -v
-docker-compose up -d
-```
-
-### OpenAI API Errors
-
-```bash
-# Test API key
-curl https://api.openai.com/v1/models \
-  -H "Authorization: Bearer $OPENAI_API_KEY"
-
-# Common issues:
-# 1. Invalid API key
-# 2. Insufficient credits
-# 3. Rate limit exceeded
-```
-
-### Port Conflicts
-
-```bash
-# Check what's using port 5000
-# Linux/Mac:
-lsof -i :5000
-
-# Windows:
-netstat -ano | findstr :5000
-
-# Use different port
-# In .env:
-PORT=8080
-APP_PORT=8080
-
-# In docker-compose.yml:
-ports:
-  - "8080:5000"
-```
-
-### Performance Issues
-
-```bash
-# Check Docker resource usage
-docker stats
-
-# Check application metrics
-curl http://localhost:5000/api/health
-
-# Enable detailed logging
-# In .env:
-LOG_LEVEL=debug
-SQL_LOGGING=true
-```
+| Symptom | Likely Cause | Fix |
+| --- | --- | --- |
+| Browser reports **CORS error** | `APP_ORIGIN` mismatch or trailing slash | Set `APP_ORIGIN=https://your-app.vercel.app` (exact origin, no trailing slash) on Railway and redeploy. |
+| Login returns `200`, then `/api/auth/user` returns `null` | Cross-site cookie blocked (`SameSite=Lax` or missing HTTPS / `trust proxy`) | Verify `NODE_ENV=production`, `COOKIE_SAMESITE=none` (default), `COOKIE_SECURE=true` (default), and both Vercel & Railway use `https://`. Also check browser third-party cookie restrictions. |
+| Railway crashes on boot: `SESSION_SECRET must be set...` | Missing or short `SESSION_SECRET` | Set a 32+ character random `SESSION_SECRET` in Railway variables. |
+| `/api/health` returns `503` / `database: disconnected` | Wrong `DATABASE_URL`, firewall, or missing SSL | Verify `mysql://` URL format, URL-encode special chars in password, ensure database exists, and set `MYSQL_SSL=true` if required. |
+| `/api/predict` fails with `MISSING_DATASET` | `telco_churn_clean.csv` missing from Railway image | Track `server/ml/data/processed/telco_churn_clean.csv` in Git or mount it via Railway volume. |
+| `/api/predict` fails with `ENVIRONMENT_MISMATCH` | Installed `scikit-learn` version ≠ `1.10.0` | Install exact pins from `server/ml/requirements.runtime.txt` (handled automatically by `Dockerfile`). |
+| `/api/predict` fails with `MISSING_DEPENDENCY` | Missing Python ML wheel | Rebuild using the provided `Dockerfile` which installs `server/ml/requirements.runtime.txt`. |
+| Frontend still calls `https://your-app.vercel.app/api/...` | `VITE_API_URL` missing at build time | Add `VITE_API_URL=https://YOUR-RAILWAY-BACKEND-URL` in Vercel env vars and trigger a **redeploy**. |
+| 404 on refreshing `/predict` or `/auth` on Vercel | Missing SPA rewrite | Ensure `vercel.json` is committed at repo root with `rewrites` to `/index.html`. |
+| Python runs slow / times out on Railway | Cold subprocess startup on low-CPU tier | Increase Railway service CPU/RAM allocation; single prediction + SHAP uses `ChurnExplainer` with `max_evals=195`. |
 
 ---
 
-## Scaling Considerations
+## 8. Local Verification Commands
 
-### Horizontal Scaling
+```bash
+# Type check
+npm run check
 
-- Use load balancer (ALB, NGINX, HAProxy)
-- Share session store (Redis)
-- Use managed file storage (S3, Cloud Storage)
-- Separate database server
+# Production build (client -> dist/public, server -> dist/index.cjs)
+npm run build
 
-### Vertical Scaling
+# TypeScript unit + ML bridge tests
+npx tsx --test server/ml/tests/deployment.test.ts server/ml/tests/groundedProvider.test.ts server/ml/tests/predictionInsights.test.ts server/ml/tests/pythonBridge.test.ts
 
-- Increase container memory/CPU
-- Optimize database queries
-- Enable caching
-- Use database read replicas
-
----
-
-## Support & Resources
-
-- **Documentation**: [Link to your docs]
-- **Issues**: [GitHub Issues]
-- **Email**: support@yourdomain.com
-- **OpenAI**: https://platform.openai.com/docs
-
----
-
-## License
-
-[Your License Here]
-
----
-
-**🎉 Your application is now cloud-ready for production deployment!**
+# Python ML inference + SHAP tests
+.venv/Scripts/python.exe -m pytest server/ml/tests/test_inference.py -v   # Windows
+.venv/bin/python -m pytest server/ml/tests/test_inference.py -v           # macOS/Linux
+```

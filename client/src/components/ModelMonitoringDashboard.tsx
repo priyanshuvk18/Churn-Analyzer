@@ -6,6 +6,7 @@ import { AlertTriangle, TrendingDown, TrendingUp, Activity, RefreshCw, CheckCirc
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from "recharts";
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
+import { apiUrl } from "@/lib/api";
 
 interface ModelHealthData {
     modelHealth: {
@@ -40,14 +41,18 @@ export function ModelMonitoringDashboard() {
             setRefreshing(true);
 
             // Fetch model health
-            const healthRes = await fetch('/api/monitoring/health');
+            const healthRes = await fetch(apiUrl('/api/monitoring/health'), {
+                credentials: 'include',
+            });
             if (healthRes.ok) {
                 const healthJson = await healthRes.json();
                 setHealthData(healthJson);
             }
 
             // Fetch performance history (assuming model ID 1 for now)
-            const historyRes = await fetch('/api/monitoring/performance-history/1');
+            const historyRes = await fetch(apiUrl('/api/monitoring/performance-history/1'), {
+                credentials: 'include',
+            });
             if (historyRes.ok) {
                 const historyJson = await historyRes.json();
                 setPerformanceHistory(historyJson.history || []);

@@ -1,7 +1,24 @@
 import { readFileSync } from "fs";
-import { createPool, type Pool } from "mysql2/promise";
+import { createPool, type Pool, type PoolOptions } from "mysql2/promise";
 
 let dbInstance: Pool | null = null;
+
+function resolveMysqlSsl(): PoolOptions["ssl"] | undefined {
+  const caEnv = process.env.MYSQL_SSL_CA?.trim();
+  const rejectUnauthorized =
+    process.env.MYSQL_SSL_REJECT_UNAUTHORIZED?.trim().toLowerCase() !== "false";
+
+  if (caEnv) {
+    const ca = caEnv.includes("-----BEGIN") ? caEnv : readFileSync(caEnv);
+    return { ca, rejectUnauthorized };
+  }
+
+  if (process.env.MYSQL_SSL?.trim().toLowerCase() === "true") {
+    return { rejectUnauthorized };
+  }
+
+  return undefined;
+}
 
 export async function connectDB() {
   if (dbInstance) return dbInstance;
@@ -16,26 +33,26 @@ export async function connectDB() {
     throw new Error("DATABASE_URL must use the mysql:// protocol.");
   }
 
-  const poolOptions = {
+  const ssl = resolveMysqlSsl();
+  const poolOptions: PoolOptions = {
     host: parsedUrl.hostname,
     port: Number(parsedUrl.port || 3306),
     user: decodeURIComponent(parsedUrl.username),
     password: decodeURIComponent(parsedUrl.password),
     database: decodeURIComponent(parsedUrl.pathname.slice(1)),
-    
+    waitForConnections: true,
+    connectionLimit: 10,
+    queueLimit: 0,
     allowPublicKeyRetrieval:
       process.env.NODE_ENV !== "production" &&
       process.env.MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL === "true" &&
       ["localhost", "127.0.0.1", "::1"].includes(parsedUrl.hostname),
-    ssl: process.env.MYSQL_SSL_CA
-      ? { ca: readFileSync(process.env.MYSQL_SSL_CA) }
-      : undefined,
+    ssl,
   };
-  console.log("[DB DEBUG]", {
+  console.log("[DB]", {
     host: poolOptions.host,
     port: poolOptions.port,
-    nodeEnv: process.env.NODE_ENV,
-    allowPublicKeyRetrieval: poolOptions.allowPublicKeyRetrieval,
+    nodeEnv: process.env.NODE_ENV || "development",
     sslEnabled: Boolean(poolOptions.ssl),
   });
   const pool = createPool(poolOptions);
@@ -109,6 +126,15 @@ export async function connectDB() {
         isActive TINYINT DEFAULT 0,
         createdAt VARCHAR(30) NOT NULL,
         CONSTRAINT fk_models_user FOREIGN KEY (userId) REFERENCES users(id)
+      ) ENGINE=InnoDB
+    `);
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS sessions (
+        sid VARCHAR(128) NOT NULL PRIMARY KEY,
+        sess MEDIUMTEXT NOT NULL,
+        expires BIGINT NOT NULL,
+        INDEX idx_sessions_expires (expires)
       ) ENGINE=InnoDB
     `);
 

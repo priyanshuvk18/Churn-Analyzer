@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, buildUrl } from "@shared/routes";
 import { type InsertCustomer } from "@shared/schema";
+import { apiUrl } from "@/lib/api";
 
 // Define PredictResponse locally or import it if matched
 export type PredictResponse = {
@@ -27,7 +28,7 @@ export type PredictResponse = {
 export function useAiAssistant() {
   return useMutation({
     mutationFn: async ({ message, context }: { message: string, context?: any }) => {
-      const res = await fetch(api.assistant.path, {
+      const res = await fetch(apiUrl(api.assistant.path), {
         method: api.assistant.method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message, context }),
@@ -44,7 +45,7 @@ export function useCustomers() {
   return useQuery({
     queryKey: [api.customers.list.path],
     queryFn: async () => {
-      const res = await fetch(api.customers.list.path, { credentials: "include" });
+      const res = await fetch(apiUrl(api.customers.list.path), { credentials: "include" });
       if (!res.ok) throw new Error("Failed to fetch customers");
       return api.customers.list.responses[200].parse(await res.json());
     },
@@ -56,7 +57,7 @@ export function useCustomer(id: number) {
     queryKey: [api.customers.get.path, id],
     queryFn: async () => {
       const url = buildUrl(api.customers.get.path, { id });
-      const res = await fetch(url, { credentials: "include" });
+      const res = await fetch(apiUrl(url), { credentials: "include" });
       if (res.status === 404) return null;
       if (!res.ok) throw new Error("Failed to fetch customer");
       return api.customers.get.responses[200].parse(await res.json());
@@ -71,7 +72,7 @@ export function useCreateCustomer() {
 
   return useMutation({
     mutationFn: async (data: InsertCustomer) => {
-      const res = await fetch(api.customers.create.path, {
+      const res = await fetch(apiUrl(api.customers.create.path), {
         method: api.customers.create.method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
@@ -120,7 +121,7 @@ export function usePredictChurn() {
         seniorCitizen: Number(data.seniorCitizen),
       };
 
-      const res = await fetch(api.customers.predict.path, {
+      const res = await fetch(apiUrl(api.customers.predict.path), {
         method: api.customers.predict.method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -153,7 +154,7 @@ export function useUploadCsv() {
       const formData = new FormData();
       formData.append("file", file);
 
-      const res = await fetch(api.upload.csv.path, {
+      const res = await fetch(apiUrl(api.upload.csv.path), {
         method: api.upload.csv.method,
         body: formData,
         credentials: "include",
@@ -186,7 +187,7 @@ export function useApplyTactic() {
 
   return useMutation({
     mutationFn: async ({ customerId, tacticId, churnProbability, notes }: { customerId: number, tacticId: number, churnProbability: number, notes?: string }) => {
-      const res = await fetch("/api/retention/apply", {
+      const res = await fetch(apiUrl("/api/retention/apply"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ customerId, tacticId, churnProbability, notes }),

@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import { apiUrl } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -65,9 +66,10 @@ export function RetentionChatbot({ customerId, customerData, context, className 
 
         try {
             // Call retention chatbot API
-            const response = await fetch("/api/chatbot/retention", {
+            const response = await fetch(apiUrl("/api/chatbot/retention"), {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
+                credentials: "include",
                 body: JSON.stringify({
                     message: textToSend,
                     customerId,

@@ -12,7 +12,7 @@ import {
 import type { Express } from "express";
 import type { Server } from "http";
 import { storage } from "./storage";
-import { db } from "./db";
+import { checkConnected } from "./db";
 import { api } from "@shared/routes";
 import { z } from "zod";
 import multer from "multer";
@@ -113,19 +113,42 @@ export async function registerRoutes(
   setupAuth(app);
 
   // === Health Check Endpoint ===
-  app.get('/api/health', async (req, res) => {
+  app.get('/api/health', async (_req, res) => {
     try {
-      const dbInstance = db.getDb();
-      const dbStatus = dbInstance ? 'connected' : 'disconnected';
+      const connected = await checkConnected();
+      if (!connected) {
+        return res.status(503).json({
+          status: 'unhealthy',
+          error: 'Database unavailable',
+          database: 'disconnected',
+          environment: process.env.NODE_ENV || 'development',
+        });
+      }
+
+      const modelReady = fs.existsSync(
+        path.join(process.cwd(), "server/ml/artifacts/churn_model_v2.joblib"),
+      );
+      const reportReady = fs.existsSync(
+        path.join(process.cwd(), "server/ml/reports/final_evaluation_report.json"),
+      );
+      const explainabilityDatasetReady = fs.existsSync(
+        path.join(process.cwd(), "server/ml/data/processed/telco_churn_clean.csv"),
+      );
+
       res.json({
         status: 'healthy',
         timestamp: new Date().toISOString(),
         uptime: process.uptime(),
-        database: dbStatus,
+        database: 'connected',
+        ml: {
+          modelArtifactReady: modelReady,
+          evaluationReportReady: reportReady,
+          explainabilityDatasetReady,
+        },
         environment: process.env.NODE_ENV || 'development',
         version: '1.0.0'
       });
-    } catch (error) {
+    } catch (_error) {
       res.status(503).json({
         status: 'unhealthy',
         error: 'Service unavailable',

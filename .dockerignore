@@ -1,5 +1,4 @@
-# Dockerignore file for optimized Docker builds
-# Similar to .gitignore but for Docker
+# Dockerignore file for optimized Railway/Docker builds
 
 # Dependencies
 node_modules/
@@ -7,15 +6,24 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
+# Local Python virtual environments & caches (installed fresh in image)
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
 # Build outputs
 dist/
 .vite/
 .cache/
 
-# Environment files
+# Environment files (NEVER copy secrets into image)
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 
 # IDE
 .vscode/
@@ -30,6 +38,7 @@ coverage/
 .nyc_output/
 *.test.js
 *.spec.js
+*.test.ts
 
 # Logs
 logs/
@@ -47,6 +56,8 @@ logs/
 
 # Documentation
 README.md
+DEPLOYMENT.md
+SETUP.md
 CONTRIBUTING.md
 LICENSE
 docs/
@@ -54,12 +65,15 @@ docs/
 # Development tools
 .eslintrc*
 .prettierrc*
-tsconfig.json
 jest.config.js
 
-# Uploads (will be managed via volumes)
+# Uploads & temp
 uploads/
 temp/
+
+# Local raw / training datasets (NOT needed for runtime inference)
+server/ml/data/raw/
+server/ml/data/training_data.csv
 
 # Database
 *.db

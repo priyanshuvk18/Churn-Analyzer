@@ -277,11 +277,16 @@ async function invokePython(
             stderr = (stderr + chunk).slice(-8000);
         });
 
-        child.on("error", () => {
+        child.on("error", (err) => {
+
+            const pythonCmd = resolvePython();
+            const isNotFound = (err as NodeJS.ErrnoException)?.code === "ENOENT";
 
             fail(new MLInferenceError(
                 "PROCESS_ERROR",
-                "Unable to start Python inference",
+                isNotFound
+                    ? `Python executable not found: ${pythonCmd}. Set PYTHON_EXECUTABLE or install Python 3.12.`
+                    : `Unable to start Python inference (${pythonCmd}): ${err.message}`,
             ));
         });
 
@@ -308,6 +313,13 @@ async function invokePython(
                     response.success !== true
                 ) {
 
+                    if (stderr.trim()) {
+                        console.error(
+                            "ML process diagnostic:",
+                            { exitCode: code, stderr: stderr.trim() },
+                        );
+                    }
+
                     fail(new MLInferenceError(
                         response.error?.code ||
                             "INFERENCE_ERROR",
@@ -322,10 +334,36 @@ async function invokePython(
 
             } catch {
 
+                const diag = stderr.trim();
                 console.error(
                     "ML process returned invalid JSON",
-                    { exitCode: code },
+                    { exitCode: code, stderr: diag },
                 );
+
+                const missingDepMatch = diag.match(/ModuleNotFoundError: No module named '([^']+)'/);
+                if (missingDepMatch) {
+                    fail(new MLInferenceError(
+                        "MISSING_DEPENDENCY",
+                        `Missing Python dependency: ${missingDepMatch[1]}. Install server/ml/requirements.runtime.txt.`,
+                    ));
+                    return;
+                }
+
+                if (diag.includes("Scikit-learn version mismatch")) {
+                    fail(new MLInferenceError(
+                        "ENVIRONMENT_MISMATCH",
+                        "Python scikit-learn version does not match the trained model artifact.",
+                    ));
+                    return;
+                }
+
+                if (diag.includes("Dataset not found")) {
+                    fail(new MLInferenceError(
+                        "MISSING_DATASET",
+                        "Explainability dataset (server/ml/data/processed/telco_churn_clean.csv) is missing.",
+                    ));
+                    return;
+                }
 
                 fail(new MLInferenceError(
                     "INVALID_RESPONSE",

@@ -6,6 +6,7 @@ import { BarChart, Bar, LineChart, Line, PieChart, Pie, Cell, XAxis, YAxis, Cart
 import { TrendingUp, IndianRupee, Target, Award, Mail, Zap, Users, Loader2 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
+import { apiUrl } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -54,7 +55,9 @@ export default function RetentionAnalytics() {
 
     const fetchData = async () => {
         try {
-            const res = await fetch("/api/retention/success-rates");
+            const res = await fetch(apiUrl("/api/retention/success-rates"), {
+                credentials: "include",
+            });
             const data = await res.json();
             setStats(data.tactics || []);
             setSummary(data.summary || {});
@@ -68,9 +71,10 @@ export default function RetentionAnalytics() {
     const handleAutoApply = async () => {
         setAutoApplyLoading(true);
         try {
-            const res = await fetch("/api/automation/bulk-auto-apply", {
+            const res = await fetch(apiUrl("/api/automation/bulk-auto-apply"), {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
+                credentials: "include",
                 body: JSON.stringify({ confidenceThreshold: 0.85 })
             });
 
@@ -119,9 +123,10 @@ export default function RetentionAnalytics() {
 
         setCreatingAB(true);
         try {
-            const res = await fetch("/api/automation/ab-test/create", {
+            const res = await fetch(apiUrl("/api/automation/ab-test/create"), {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
+                credentials: "include",
                 body: JSON.stringify({
                     name: abName,
                     description: `Comparing Tactic ${tacticA} vs ${tacticB}`,

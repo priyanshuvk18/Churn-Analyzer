@@ -1,12 +1,13 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@shared/routes";
 import { useToast } from "@/hooks/use-toast";
+import { apiUrl } from "@/lib/api";
 
 export function useModels() {
   return useQuery({
     queryKey: [api.models.list.path],
     queryFn: async () => {
-      const res = await fetch(api.models.list.path, { credentials: "include" });
+      const res = await fetch(apiUrl(api.models.list.path), { credentials: "include" });
       if (!res.ok) throw new Error("Failed to fetch models");
       return api.models.list.responses[200].parse(await res.json());
     },
@@ -17,7 +18,7 @@ export function useActiveModel() {
   return useQuery({
     queryKey: [api.models.active.path],
     queryFn: async () => {
-      const res = await fetch(api.models.active.path, { credentials: "include" });
+      const res = await fetch(apiUrl(api.models.active.path), { credentials: "include" });
       if (!res.ok) throw new Error("Failed to fetch active model");
       return api.models.active.responses[200].parse(await res.json());
     },
@@ -30,7 +31,7 @@ export function useTrainModel() {
 
   return useMutation({
     mutationFn: async (algorithm: 'LogisticRegression' | 'RandomForest' | 'XGBoost' | 'Trend Model' | 'Gemma-3-4b') => {
-      const res = await fetch(api.models.train.path, {
+      const res = await fetch(apiUrl(api.models.train.path), {
         method: api.models.train.method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ algorithm }),
